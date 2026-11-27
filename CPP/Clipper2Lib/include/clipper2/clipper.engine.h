@@ -145,6 +145,7 @@ namespace Clipper2Lib {
 		//next horizontal waiting to be processed (see PushHorz)
 		Active* next_in_sel = nullptr;
 		Active* jump = nullptr;  // links deleted Actives on free_actives_
+		Active* next_at_top = nullptr;  // see ClipperBase::top_edges_
 		Vertex* vertex_top = nullptr;
 		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
 		bool is_left_bound = false;
@@ -311,6 +312,9 @@ namespace Clipper2Lib {
 		struct SelWindow { size_t lo; size_t hi; int64_t max_x; Active* first; };
 		std::vector<Active*> sel_order_;
 		std::vector<SelWindow> sel_windows_;
+		// Edges ending at the top of the scanbeam, chained in AEL order through next_at_top.
+		// Used only by the sorted-beam DoTopOfScanbeam that follows.
+		Active* top_edges_ = nullptr;
         HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
@@ -355,6 +359,7 @@ namespace Clipper2Lib {
 		bool ResetHorzDirection(const Active &horz, const Vertex* max_vertex,
 			int64_t &horz_left, int64_t &horz_right);
 		void DoTopOfScanbeam(const int64_t top_y);
+		inline void DoIntermediateVertex(Active& e);
 		Active *DoMaxima(Active &e);
 		void JoinOutrecPaths(Active &e1, Active &e2);
 		void FixSelfIntersects(OutRec* outrec);

@@ -2377,6 +2377,7 @@ namespace Clipper2Lib {
   {
     Active* e = actives_;
     sel_windows_.clear();
+    Active** top_tail = &top_edges_;
     int64_t max_x = std::numeric_limits<int64_t>::min();
     size_t i = 0;
 
@@ -2387,7 +2388,17 @@ namespace Clipper2Lib {
       // Every edge spans the scanbeam, so this matches TopX() with one test. A vertical
       // edge has dx == +/-0.0 and gets bot.x from the formula.
       assert(e->top.y <= top_y && top_y < e->bot.y);
-      int64_t x = (top_y == e->top.y) ? e->top.x : e->bot.x + RoundToInt64(e->dx * (top_y - e->bot.y));
+      int64_t x;
+
+      if (top_y == e->top.y)
+      {
+        x = e->top.x;
+        *top_tail = e;
+        top_tail = &e->next_at_top;
+      }
+      else
+        x = e->bot.x + RoundToInt64(e->dx * (top_y - e->bot.y));
+
       e->curr_x = x;
 
       if (x < max_x) AddToSelWindow(*e, i, max_x);
@@ -2397,6 +2408,7 @@ namespace Clipper2Lib {
       ++i;
     }
 
+    *top_tail = nullptr;
     return sel_windows_.empty();
   }
 
@@ -3003,8 +3015,35 @@ namespace Clipper2Lib {
     UpdateEdgeIntoAEL(&horz); // end of an intermediate horiz.
   }
 
+  inline void ClipperBase::DoIntermediateVertex(Active& e)
+  {
+    if (IsHotEdge(e)) AddOutPt(e, e.top);
+    UpdateEdgeIntoAEL(&e);
+    if (IsHorizontal(e))
+      PushHorz(e);  // horizontals are processed later
+  }
+
   void ClipperBase::DoTopOfScanbeam(const int64_t y)
   {
+    if (curr_x_at_top_)
+    {
+      //On a sorted beam every curr_x is already at y and only the edges ending at y change. Nothing
+      //below reorders the edges still to be visited, so visiting them in their AEL order matches the
+      //walk further down.
+      for (Active* e = top_edges_; e; e = e->next_at_top)
+      {
+        //a maxima partner deleted by an earlier DoMaxima
+        if (!e->prev_in_ael && !e->next_in_ael && e != actives_) continue;
+
+        if (IsMaxima(*e))
+          DoMaxima(*e);
+        else
+          DoIntermediateVertex(*e);
+      }
+
+      return;
+    }
+
     Active* e = actives_;
     while (e)
     {
@@ -3018,15 +3057,9 @@ namespace Clipper2Lib {
           continue;
         }
         else
-        {
-          //INTERMEDIATE VERTEX ...
-          if (IsHotEdge(*e)) AddOutPt(*e, e->top);
-          UpdateEdgeIntoAEL(e);
-          if (IsHorizontal(*e))
-            PushHorz(*e);  // horizontals are processed later
-        }
+          DoIntermediateVertex(*e);
       }
-      else if (!curr_x_at_top_) // i.e. not the top of the edge
+      else // i.e. not the top of the edge
         e->curr_x = TopX(*e, y);
 
       e = e->next_in_ael;
