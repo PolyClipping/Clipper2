@@ -383,6 +383,12 @@ namespace Clipper2Lib {
 			const Point64& pt, bool check_curr_x = false);
 		inline void CheckJoinRight(Active& e,
 			const Point64& pt, bool check_curr_x = false);
+#ifdef USINGZ
+		// points allocated while a crossing is processed that no ordinary SetZ has reached
+		bool collect_crossing_ops_ = false;
+		std::vector<OutPt*> crossing_ops_;
+		void SetCrossingZ(const Active& e1, const Active& e2);
+#endif
 	protected:
 		bool preserve_collinear_ = true;
 		bool reverse_solution_ = false;

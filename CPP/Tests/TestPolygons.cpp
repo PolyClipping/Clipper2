@@ -266,6 +266,31 @@ TEST(Clipper2Tests, TestExecuteAfterZCallbackThrows)
   clipper.Execute(Clipper2Lib::ClipType::Xor, Clipper2Lib::FillRule::NonZero, solution);
   EXPECT_EQ(solution, expected);
 }
+
+TEST(Clipper2Tests, TestZCallbackAtCrossingJoin) // PolyClipping/Clipper2#16
+{
+  using Clipper2Lib::Point64;
+  // (2,2) is created by CheckJoinRight after the crossing of subject (2,3)-(0,0) and clip (0,5)-(3,0)
+  Clipper2Lib::Paths64 subject = {
+    { Point64(0, 2, 1), Point64(2, 3, 2), Point64(0, 0, 3) },
+    { Point64(0, 5, 4), Point64(3, 3, 5), Point64(0, 0, 6) } };
+  Clipper2Lib::Paths64 clip = { { Point64(3, 0, 7), Point64(2, 4, 8), Point64(0, 5, 9) } };
+
+  Clipper2Lib::Clipper64 clipper;
+  clipper.SetZCallback([](const Point64& e1bot, const Point64& e1top, const Point64& e2bot, const Point64& e2top,
+    Point64& pt)
+    {
+      pt.z = e1bot.z * 1000 + e1top.z * 100 + e2bot.z * 10 + e2top.z;
+    });
+  clipper.AddSubject(subject);
+  clipper.AddClip(clip);
+  Clipper2Lib::Paths64 solution;
+  clipper.Execute(Clipper2Lib::ClipType::Intersection, Clipper2Lib::FillRule::NonZero, solution);
+
+  ASSERT_EQ(solution.size(), 1);
+  ASSERT_EQ(solution[0], Clipper2Lib::MakePath({ 2,4, 0,5, 2,2 }));
+  EXPECT_EQ(solution[0][2].z, 2397);
+}
 #endif
 
 TEST(Clipper2Tests, TestXorDivergingSharedEdges) // PolyClipping/Clipper2#13

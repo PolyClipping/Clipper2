@@ -930,6 +930,10 @@ namespace Clipper2Lib {
     DisposeAllOutRecs();
     horz_seg_list_.clear();
     horz_join_list_.clear();
+#ifdef USINGZ
+    collect_crossing_ops_ = false;
+    crossing_ops_.clear();
+#endif
     arena_.Release();
   }
 
@@ -964,6 +968,12 @@ namespace Clipper2Lib {
   void ClipperBase::SetZ(const Active& e1, const Active& e2, Point64& ip)
   {
     if (!zCallback_) return;
+
+    for (OutPt*& op : crossing_ops_)
+    {
+      if (op && &op->pt == &ip) op = nullptr;
+    }
+
     // prioritize subject over clip vertices by passing
     // subject vertices before clip vertices in the callback
     if (GetPolyType(e1) == PathType::Subject)
@@ -984,6 +994,21 @@ namespace Clipper2Lib {
       else ip.z = DefaultZ;
       zCallback_(e2.bot, e2.top, e1.bot, e1.top, ip);
     }
+  }
+
+  void ClipperBase::SetCrossingZ(const Active& e1, const Active& e2)
+  {
+    collect_crossing_ops_ = false;
+    // IntersectEdges passes the open edge first
+    const Active& first = IsOpen(e2) ? e2 : e1;
+    const Active& second = IsOpen(e2) ? e1 : e2;
+
+    for (OutPt* op : crossing_ops_)
+    {
+      if (op) SetZ(first, second, op->pt);
+    }
+
+    crossing_ops_.clear();
   }
 #endif
 
@@ -1686,7 +1711,11 @@ namespace Clipper2Lib {
 
   inline OutPt* ClipperBase::NewOutPt(const Point64& pt, OutRec* outrec)
   {
-    return arena_.New<OutPt>(pt, outrec);
+    OutPt* op = arena_.New<OutPt>(pt, outrec);
+#ifdef USINGZ
+    if (collect_crossing_ops_) crossing_ops_.push_back(op);
+#endif
+    return op;
   }
 
 
@@ -2980,6 +3009,9 @@ namespace Clipper2Lib {
       }
 
       IntersectNode& node = *node_iter;
+#ifdef USINGZ
+      collect_crossing_ops_ = zCallback_ != nullptr;
+#endif
       IntersectEdges(*node.edge1, *node.edge2, node.pt);
       SwapPositionsInAEL(*node.edge1, *node.edge2);
 
@@ -2987,6 +3019,9 @@ namespace Clipper2Lib {
       node.edge2->curr_x = node.pt.x;
       CheckJoinLeft(*node.edge2, node.pt, true);
       CheckJoinRight(*node.edge1, node.pt, true);
+#ifdef USINGZ
+      SetCrossingZ(*node.edge1, *node.edge2);
+#endif
     }
   }
 
@@ -3155,11 +3190,18 @@ namespace Clipper2Lib {
         }
 
         pt = Point64(e->curr_x, horz.bot.y);
+#ifdef USINGZ
+        collect_crossing_ops_ = zCallback_ != nullptr;
+#endif
+
         if (is_left_to_right)
         {
           IntersectEdges(horz, *e, pt);
           SwapPositionsInAEL(horz, *e);
           CheckJoinLeft(*e, pt);
+#ifdef USINGZ
+          SetCrossingZ(horz, *e);
+#endif
           horz.curr_x = e->curr_x;
           e = horz.next_in_ael;
         }
@@ -3168,6 +3210,9 @@ namespace Clipper2Lib {
           IntersectEdges(*e, horz, pt);
           SwapPositionsInAEL(*e, horz);
           CheckJoinRight(*e, pt);
+#ifdef USINGZ
+          SetCrossingZ(*e, horz);
+#endif
           horz.curr_x = e->curr_x;
           e = horz.prev_in_ael;
         }
