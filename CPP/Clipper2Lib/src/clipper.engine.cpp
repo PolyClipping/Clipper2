@@ -9,6 +9,7 @@
 
 #include "clipper2/clipper.engine.h"
 #include "clipper2/clipper.h"
+#include <cassert>
 #include <stdexcept>
 #include <cmath>
 #include <type_traits>
@@ -186,25 +187,6 @@ namespace Clipper2Lib {
       return ae.vertex_top->next->next;
   }
 
-
-  inline Active* ExtractFromSEL(Active* ae)
-  {
-    Active* res = ae->next_in_sel;
-    if (res)
-      res->prev_in_sel = ae->prev_in_sel;
-    ae->prev_in_sel->next_in_sel = res;
-    return res;
-  }
-
-
-  inline void Insert1Before2InSEL(Active* ae1, Active* ae2)
-  {
-    ae1->prev_in_sel = ae2->prev_in_sel;
-    if (ae1->prev_in_sel)
-      ae1->prev_in_sel->next_in_sel = ae1;
-    ae1->next_in_sel = ae2;
-    ae2->prev_in_sel = ae1;
-  }
 
   inline bool IsMaxima(const Vertex& v)
   {
@@ -950,6 +932,7 @@ namespace Clipper2Lib {
     free_actives_ = nullptr;
     scanline_list_ = std::priority_queue<int64_t>();
     intersect_nodes_.clear();
+    sel_order_.clear();
     DisposeAllOutRecs();
     horz_seg_list_.clear();
     horz_join_list_.clear();
@@ -2361,27 +2344,60 @@ namespace Clipper2Lib {
   }
 
 
+  //e, at AEL position i, is left of max_x, the largest curr_x before it. Grows or starts the window that
+  //ends at e so that it holds every earlier edge further right, merging the windows it reaches.
+  void ClipperBase::AddToSelWindow(Active& e, size_t i, int64_t max_x)
+  {
+    const int64_t x = e.curr_x;
+    size_t lo = i;
+    Active* first = &e;
+
+    for (;;)
+    {
+      const size_t base = sel_windows_.empty() ? 0 : sel_windows_.back().hi;
+
+      for (Active* prev = first->prev_in_ael; lo > base && prev->curr_x > x; prev = prev->prev_in_ael)
+      {
+        first = prev;
+        --lo;
+      }
+
+      if (lo > base || sel_windows_.empty() || sel_windows_.back().max_x <= x) break;
+
+      lo = sel_windows_.back().lo;
+      first = sel_windows_.back().first;
+      sel_windows_.pop_back();
+    }
+
+    sel_windows_.push_back({ lo, i + 1, max_x, first });
+  }
+
   // returns true when the edges are still sorted by curr_x (ie no intersections)
-  inline bool ClipperBase::AdjustCurrXAndCopyToSEL(const int64_t top_y)
+  inline bool ClipperBase::AdjustCurrXAndFindSelWindows(const int64_t top_y)
   {
     Active* e = actives_;
-    sel_ = e;
-    bool sorted = true;
-    int64_t prev_x = std::numeric_limits<int64_t>::min();
+    sel_windows_.clear();
+    int64_t max_x = std::numeric_limits<int64_t>::min();
+    size_t i = 0;
+
     while (e)
     {
-      e->prev_in_sel = e->prev_in_ael;
-      e->next_in_sel = e->next_in_ael;
-      e->jump = e->next_in_sel;
       // it is safe to ignore 'joined' edges here because
       // if necessary they will be split in IntersectEdges()
-      int64_t x = TopX(*e, top_y);
+      // Every edge spans the scanbeam, so this matches TopX() with one test. A vertical
+      // edge has dx == +/-0.0 and gets bot.x from the formula.
+      assert(e->top.y <= top_y && top_y < e->bot.y);
+      int64_t x = (top_y == e->top.y) ? e->top.x : e->bot.x + RoundToInt64(e->dx * (top_y - e->bot.y));
       e->curr_x = x;
-      if (x < prev_x) sorted = false;
-      prev_x = x;
+
+      if (x < max_x) AddToSelWindow(*e, i, max_x);
+      else max_x = x;
+
       e = e->next_in_ael;
+      ++i;
     }
-    return sorted;
+
+    return sel_windows_.empty();
   }
 
   bool ClipperBase::ExecuteInternal(ClipType ct, FillRule fillrule, bool use_polytrees)
@@ -2646,68 +2662,83 @@ namespace Clipper2Lib {
     intersect_nodes_.emplace_back(&e1, &e2, ip);
   }
 
+  //Merges the sorted ranges [lo, mid) and [mid, hi) of sel_order_ in place. An edge taken from the right
+  //range intersects every edge it passes, nearest first.
+  inline void ClipperBase::MergeSelRange(size_t lo, size_t mid, size_t hi, const int64_t top_y)
+  {
+    Active** sel = sel_order_.data();
+
+    if (sel[mid - 1]->curr_x <= sel[mid]->curr_x) return;
+
+    while (lo < mid && mid < hi)
+    {
+      Active* right = sel[mid];
+
+      if (right->curr_x < sel[lo]->curr_x)
+      {
+        for (size_t i = mid; i > lo; --i)
+        {
+          AddNewIntersectNode(*sel[i - 1], *right, top_y);
+          sel[i] = sel[i - 1];
+        }
+
+        sel[lo] = right;
+        ++mid;
+      }
+
+      ++lo;
+    }
+  }
+
   bool ClipperBase::BuildIntersectList(const int64_t top_y)
   {
     if (!actives_ || !actives_->next_in_ael) return false;
 
     //Calculate edge positions at the top of the current scanbeam, and from this
     //we will determine the intersections required to reach these new positions.
-    //If the edges are still in order there are no intersections, so the merge
-    //sort (which always does log2(n) passes over the edges) can be skipped.
-    if (AdjustCurrXAndCopyToSEL(top_y))
+    //If the edges are still in order there are no intersections, so the sort
+    //can be skipped.
+    if (AdjustCurrXAndFindSelWindows(top_y))
     {
       curr_x_at_top_ = true;
       return false;
     }
-    //Find all edge intersections in the current scanbeam using a stable merge
-    //sort that ensures only adjacent edges are intersecting. Intersect info is
-    //stored in FIntersectList ready to be processed in ProcessIntersectList.
-    //Re merge sorts see https://stackoverflow.com/a/46319131/359538
 
-    Active* left = sel_, * right, * l_end, * r_end, * curr_base, * tmp;
+    //A stable bottom-up merge sort by curr_x finds the intersections, and only edges inside a window
+    //ever move. Merge blocks stay aligned to the AEL head and windows are visited left to right, which
+    //keeps the full sort's node order for intersections at the same point. sel_order_ is indexed by AEL
+    //position, though only the window slots are used.
+    if (sel_order_.size() < sel_windows_.back().hi) sel_order_.resize(sel_windows_.back().hi);
 
-    while (left && left->jump)
+    for (const SelWindow& w : sel_windows_)
     {
-      Active* prev_base = nullptr;
-      while (left && left->jump)
-      {
-        curr_base = left;
-        right = left->jump;
-        l_end = right;
-        r_end = right->jump;
-        left->jump = r_end;
-        while (left != l_end && right != r_end)
-        {
-          if (right->curr_x < left->curr_x)
-          {
-            tmp = right->prev_in_sel;
-            for (; ; )
-            {
-              AddNewIntersectNode(*tmp, *right, top_y);
-              if (tmp == left) break;
-              tmp = tmp->prev_in_sel;
-            }
+      Active* e = w.first;
 
-            tmp = right;
-            right = ExtractFromSEL(tmp);
-            l_end = right;
-            Insert1Before2InSEL(tmp, left);
-            if (left == curr_base)
-            {
-              curr_base = tmp;
-              curr_base->jump = r_end;
-              if (!prev_base) sel_ = curr_base;
-              else prev_base->jump = curr_base;
-            }
-          }
-          else left = left->next_in_sel;
-        }
-        prev_base = curr_base;
-        left = r_end;
-      }
-      left = sel_;
+      for (size_t k = w.lo; k < w.hi; ++k, e = e->next_in_ael) sel_order_[k] = e;
     }
-    return intersect_nodes_.size() > 0;
+
+    for (size_t half = 1; !sel_windows_.empty(); half <<= 1)
+    {
+      const size_t block = half << 1;
+      size_t kept = 0;
+
+      for (size_t k = 0; k < sel_windows_.size(); ++k)
+      {
+        const SelWindow w = sel_windows_[k];
+        size_t mid = w.lo / block * block + half;
+
+        if (mid <= w.lo) mid += block;
+
+        for (; mid < w.hi; mid += block)
+          MergeSelRange(std::max(w.lo, mid - half), mid, std::min(w.hi, mid + half), top_y);
+
+        if (w.lo / block != (w.hi - 1) / block) sel_windows_[kept++] = w;
+      }
+
+      sel_windows_.resize(kept);
+    }
+
+    return !intersect_nodes_.empty();
   }
 
   void ClipperBase::ProcessIntersectList()
@@ -2974,7 +3005,6 @@ namespace Clipper2Lib {
 
   void ClipperBase::DoTopOfScanbeam(const int64_t y)
   {
-    sel_ = nullptr;  // sel_ is reused to flag horizontals (see PushHorz below)
     Active* e = actives_;
     while (e)
     {

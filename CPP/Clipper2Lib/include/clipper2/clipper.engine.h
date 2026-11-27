@@ -142,12 +142,9 @@ namespace Clipper2Lib {
 		//     sweeps from bottom to top over the paths in the clipping operation).
 		Active* prev_in_ael = nullptr;
 		Active* next_in_ael = nullptr;
-		//SEL: 'sorted edge list' (Vatti's ST - sorted table)
-		//     linked list used when sorting edges into their new positions at the
-		//     top of scanbeams, but also (re)used to process horizontals.
-		Active* prev_in_sel = nullptr;
+		//next horizontal waiting to be processed (see PushHorz)
 		Active* next_in_sel = nullptr;
-		Active* jump = nullptr;
+		Active* jump = nullptr;  // links deleted Actives on free_actives_
 		Vertex* vertex_top = nullptr;
 		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
 		bool is_left_bound = false;
@@ -309,6 +306,11 @@ namespace Clipper2Lib {
 		std::vector<Vertex*> vertex_lists_;
 		std::priority_queue<int64_t> scanline_list_;
 		IntersectNodeList intersect_nodes_;
+		//AEL positions [lo, hi), starting at edge 'first', whose curr_x order is broken. Edges outside
+		//every window are already in place.
+		struct SelWindow { size_t lo; size_t hi; int64_t max_x; Active* first; };
+		std::vector<Active*> sel_order_;
+		std::vector<SelWindow> sel_windows_;
         HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
@@ -336,10 +338,12 @@ namespace Clipper2Lib {
 		inline void UpdateEdgeIntoAEL(Active *e);
 		void IntersectEdges(Active &e1, Active &e2, const Point64& pt);
 		inline void DeleteFromAEL(Active &e);
-		inline bool AdjustCurrXAndCopyToSEL(const int64_t top_y);
+		void AddToSelWindow(Active& e, size_t i, int64_t max_x);
+		inline bool AdjustCurrXAndFindSelWindows(const int64_t top_y);
 		void DoIntersections(const int64_t top_y);
 		void AddNewIntersectNode(Active &e1, Active &e2, const int64_t top_y);
 		bool BuildIntersectList(const int64_t top_y);
+		inline void MergeSelRange(size_t lo, size_t mid, size_t hi, const int64_t top_y);
 		void ProcessIntersectList();
 		void SwapPositionsInAEL(Active& edge1, Active& edge2);
 		OutRec* NewOutRec();
