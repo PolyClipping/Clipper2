@@ -186,7 +186,8 @@ namespace Clipper2Lib {
 
 #ifdef USINGZ
 	// Z callbacks must not change the floating point rounding mode because
-	// edge positions rounded before a callback can be reused after it.
+	// edge positions rounded before a callback can be reused after it. They
+	// must not add input to, clear or execute the running clipper either.
 	typedef std::function<void(const Point64& e1bot, const Point64& e1top,
 		const Point64& e2bot, const Point64& e2top, Point64& pt)> ZCallback64;
 
@@ -195,8 +196,7 @@ namespace Clipper2Lib {
 #endif
 
 	typedef std::vector<HorzSegment> HorzSegmentList;
-	typedef std::unique_ptr<LocalMinima> LocalMinima_ptr;
-	typedef std::vector<LocalMinima_ptr> LocalMinimaList;
+	typedef std::vector<LocalMinima> LocalMinimaList;
 	typedef std::vector<IntersectNode> IntersectNodeList;
 
 	// Arena -------------------------------------------------------------------
@@ -276,8 +276,10 @@ namespace Clipper2Lib {
 		friend class ClipperBase;
 		LocalMinimaList minima_list_;
 		std::vector<Vertex*> vertex_lists_;
-		void AddLocMin(Vertex& vert, PathType polytype, bool is_open);
 	public:
+		ReuseableDataContainer64() = default;
+		ReuseableDataContainer64(const ReuseableDataContainer64&) = delete;
+		ReuseableDataContainer64& operator=(const ReuseableDataContainer64&) = delete;
 		virtual ~ReuseableDataContainer64();
 		void Clear();
 		void AddPaths(const Paths64& paths, PathType polytype, bool is_open);
@@ -302,7 +304,7 @@ namespace Clipper2Lib {
 		//are recycled through free_actives_, chained by their jump pointers.
 		Arena arena_;
 		Active* free_actives_ = nullptr;
-		LocalMinimaList minima_list_;		//pointers in case of memory reallocs
+		LocalMinimaList minima_list_;		//Actives point into this, so it mustn't grow during Execute
 		LocalMinimaList::iterator current_locmin_iter_;
 		std::vector<Vertex*> vertex_lists_;
 		std::priority_queue<int64_t> scanline_list_;
@@ -329,7 +331,6 @@ namespace Clipper2Lib {
 		inline Active* NewActive();
 		inline OutPt* NewOutPt(const Point64& pt, OutRec* outrec);
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
-		inline void AddLocMin(Vertex &vert, PathType polytype, bool is_open);
 		bool IsContributingClosed(const Active &e) const;
 		inline bool IsContributingOpen(const Active &e) const;
 		void SetWindCountForClosedPathEdge(Active &edge);

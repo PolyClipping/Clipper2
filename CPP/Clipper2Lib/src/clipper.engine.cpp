@@ -42,13 +42,13 @@ namespace Clipper2Lib {
   };
 
   struct LocMinSorter {
-    inline bool operator()(const LocalMinima_ptr& locMin1,
-      const LocalMinima_ptr& locMin2)
+    inline bool operator()(const LocalMinima& locMin1,
+      const LocalMinima& locMin2)
     {
-      if (locMin2->vertex->pt.y != locMin1->vertex->pt.y)
-        return locMin2->vertex->pt.y < locMin1->vertex->pt.y;
-      else
-        return locMin2->vertex->pt.x > locMin1->vertex->pt.x;
+      if (locMin2.vertex->pt.y != locMin1.vertex->pt.y)
+        return locMin2.vertex->pt.y < locMin1.vertex->pt.y;
+
+      return locMin2.vertex->pt.x > locMin1.vertex->pt.x;
     }
   };
 
@@ -738,7 +738,7 @@ namespace Clipper2Lib {
     if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
 
     vert.flags = (vert.flags | VertexFlags::LocalMin);
-    list.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
+    list.emplace_back(&vert, polytype, is_open);
   }
 
   void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
@@ -848,15 +848,6 @@ namespace Clipper2Lib {
   //------------------------------------------------------------------------------
   // ReuseableDataContainer64 methods ...
   //------------------------------------------------------------------------------
-
-  void ReuseableDataContainer64::AddLocMin(Vertex& vert, PathType polytype, bool is_open)
-  {
-    //make sure the vertex is added only once ...
-    if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
-
-    vert.flags = (vert.flags | VertexFlags::LocalMin);
-    minima_list_.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
-  }
 
   void ReuseableDataContainer64::AddPaths(const Paths64& paths,
     PathType polytype, bool is_open)
@@ -1011,11 +1002,11 @@ namespace Clipper2Lib {
     // and remains responsible for their clean up.
     succeeded_ = false;
     minima_list_sorted_ = false;
-    LocalMinimaList::const_iterator i;
-    for (i = reuseable_data.minima_list_.cbegin(); i != reuseable_data.minima_list_.cend(); ++i)
+
+    for (const LocalMinima& lm : reuseable_data.minima_list_)
     {
-      minima_list_.emplace_back(std::make_unique <LocalMinima>((*i)->vertex, (*i)->polytype, (*i)->is_open));
-      if ((*i)->is_open) has_open_paths_ = true;
+      minima_list_.push_back(lm);
+      has_open_paths_ = has_open_paths_ || lm.is_open;
     }
   }
 
@@ -1029,7 +1020,7 @@ namespace Clipper2Lib {
   {
     if (current_locmin_iter_ == minima_list_.end()) return false;
 
-    y = (*current_locmin_iter_)->vertex->pt.y;
+    y = current_locmin_iter_->vertex->pt.y;
     return true;
   }
 
@@ -1060,7 +1051,7 @@ namespace Clipper2Lib {
 
     if (!PeekLocMinY(locmin_y) || locmin_y != y) return false;
 
-    local_minima = (current_locmin_iter_++)->get();
+    local_minima = &*current_locmin_iter_++;
     return true;
   }
 
@@ -1076,16 +1067,6 @@ namespace Clipper2Lib {
     minima_list_.clear();
     for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
-  }
-
-
-  void ClipperBase::AddLocMin(Vertex& vert, PathType polytype, bool is_open)
-  {
-    //make sure the vertex is added only once ...
-    if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
-
-    vert.flags = (vert.flags | VertexFlags::LocalMin);
-    minima_list_.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
   }
 
   bool ClipperBase::IsContributingClosed(const Active& e) const
