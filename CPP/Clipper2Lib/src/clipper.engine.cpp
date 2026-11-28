@@ -239,10 +239,10 @@ namespace Clipper2Lib {
     return nullptr;
   }
 
-  inline int PointCount(OutPt* op)
+  inline size_t PointCount(OutPt* op)
   {
     OutPt* op2 = op;
-    int cnt = 0;
+    size_t cnt = 0;
     do
     {
       op2 = op2->next;
@@ -3215,6 +3215,8 @@ namespace Clipper2Lib {
       return false;
 
     path.resize(0);
+    // counting first is cheaper than regrowing the path as it is built
+    path.reserve(PointCount(op));
     Point64 lastPt;
     OutPt* op2;
     if (reverse)
