@@ -554,13 +554,16 @@ namespace Clipper2Lib {
     for (int32_t idx : stripe)
     {
       const StripeEdge& e = edges_[idx];
+
+      // Skip edges that cannot meet the rightward ray.
+      if ((e.a.y < pt.y && e.b.y < pt.y) || (e.a.y > pt.y && e.b.y > pt.y) ||
+        (e.a.x < pt.x && e.b.x < pt.x))
+        continue;
+
       const int cross = CrossProductSign(e.a, e.b, pt);
 
-      // On-segment needs the bbox check; collinear (cross == 0) alone catches points
-      // on the edge's infinite line but off the segment.
-      if (cross == 0 &&
-        pt.x >= std::min(e.a.x, e.b.x) && pt.x <= std::max(e.a.x, e.b.x) &&
-        pt.y >= std::min(e.a.y, e.b.y) && pt.y <= std::max(e.a.y, e.b.y))
+      // The skip above already bounds pt.y and the upper x, so on-segment needs only the lower x.
+      if (cross == 0 && pt.x >= std::min(e.a.x, e.b.x))
         return PointInPolygonResult::IsOn;
 
       // Half-open crossing so horizontal edges never affect parity (IsOn only).
