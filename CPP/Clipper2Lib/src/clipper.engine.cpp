@@ -1337,7 +1337,10 @@ namespace Clipper2Lib {
   }
 
 
-  void ClipperBase::InsertLeftEdge(Active& e)
+  // finger is the left bound inserted just before e at the same y. The scan resumes there
+  // when it and its predecessor lie strictly left of e, since only a skipped join partner
+  // can precede the finger with a larger curr_x.
+  void ClipperBase::InsertLeftEdge(Active& e, Active* finger)
   {
     Active* e2;
     if (!actives_)
@@ -1356,6 +1359,11 @@ namespace Clipper2Lib {
     else
     {
       e2 = actives_;
+
+      if (finger && finger->curr_x < e.curr_x &&
+        (!finger->prev_in_ael || finger->prev_in_ael->curr_x < e.curr_x))
+        e2 = finger;
+
       while (e2->next_in_ael && IsValidAelOrder(*e2->next_in_ael, e))
         e2 = e2->next_in_ael;
       if (e2->join_with == JoinWith::Right)
@@ -1393,6 +1401,7 @@ namespace Clipper2Lib {
   {
     LocalMinima* local_minima;
     Active* left_bound, * right_bound;
+    Active* finger = nullptr;
     //Add any local minima (if any) at BotY ...
     //nb: horizontal local minima edges should contain locMin.vertex.prev
 
@@ -1453,7 +1462,8 @@ namespace Clipper2Lib {
 
       bool contributing;
       left_bound->is_left_bound = true;
-      InsertLeftEdge(*left_bound);
+      InsertLeftEdge(*left_bound, finger);
+      finger = left_bound;
 
       if (IsOpen(*left_bound))
       {
