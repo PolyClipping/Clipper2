@@ -127,29 +127,32 @@ namespace Clipper2Lib {
 	//displays, which is the orientation used in Clipper's development.
 	///////////////////////////////////////////////////////////////////
 
+	//Every scanbeam walks the whole AEL, so ClipperBase starts each Active on a
+	//64-byte boundary. On 64-bit builds next_in_ael and the inputs to TopX fit
+	//in the first 64 bytes, and next_at_top follows them.
 	struct Active {
-		Point64 bot;
-		Point64 top;
-		int64_t curr_x = 0;		//current (updated at every new scanline)
-		double dx = 0.0;
-		int wind_dx = 1;			//1 or -1 depending on winding direction
-		int wind_cnt = 0;
-		int wind_cnt2 = 0;		//winding count of the opposite polytype
-		OutRec* outrec = nullptr;
 		//AEL: 'active edge list' (Vatti's AET - active edge table)
 		//     a linked list of all edges (from left to right) that are present
 		//     (or 'active') within the current scanbeam (a horizontal 'beam' that
 		//     sweeps from bottom to top over the paths in the clipping operation).
-		Active* prev_in_ael = nullptr;
 		Active* next_in_ael = nullptr;
+		int64_t curr_x = 0;		//current (updated at every new scanline)
+		double dx = 0.0;
+		Point64 bot;
+		Point64 top;
+		Active* next_at_top = nullptr;  // see ClipperBase::top_edges_
+		Active* prev_in_ael = nullptr;
+		int wind_dx = 1;			//1 or -1 depending on winding direction
+		int wind_cnt = 0;
+		int wind_cnt2 = 0;		//winding count of the opposite polytype
+		bool is_left_bound = false;
+		JoinWith join_with = JoinWith::NoJoin;
 		//next horizontal waiting to be processed (see PushHorz)
 		Active* next_in_sel = nullptr;
 		Active* jump = nullptr;  // links deleted Actives on free_actives_
-		Active* next_at_top = nullptr;  // see ClipperBase::top_edges_
+		OutRec* outrec = nullptr;
 		Vertex* vertex_top = nullptr;
 		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
-		bool is_left_bound = false;
-		JoinWith join_with = JoinWith::NoJoin;
 	};
 
 	struct LocalMinima {
@@ -252,11 +255,12 @@ namespace Clipper2Lib {
 		Arena& operator=(const Arena&) = delete;
 		~Arena() { Release(); }
 
-		template <typename T, typename... Args>
+		template <typename T, size_t Align = alignof(T), typename... Args>
 		T* New(Args&&... args)
 		{
 			static_assert(alignof(T) <= alignof(std::max_align_t), "over-aligned type");
-			return new (AllocateAtFront(sizeof(T), alignof(T))) T(std::forward<Args>(args)...);
+			static_assert(Align >= alignof(T) && (Align & (Align - 1)) == 0, "bad alignment");
+			return new (AllocateAtFront(sizeof(T), Align)) T(std::forward<Args>(args)...);
 		}
 
 		template <typename T, typename... Args>

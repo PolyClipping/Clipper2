@@ -371,7 +371,7 @@ namespace Clipper2Lib {
     return !testOwner;
   }
 
-  inline void UncoupleOutRec(Active ae)
+  inline void UncoupleOutRec(const Active& ae)
   {
     OutRec* outrec = ae.outrec;
     if (!outrec) return;
@@ -1372,7 +1372,7 @@ namespace Clipper2Lib {
 
   inline Active* ClipperBase::NewActive()
   {
-    if (!free_actives_) return arena_.New<Active>();
+    if (!free_actives_) return arena_.New<Active, 64>();
 
     Active* result = free_actives_;
     free_actives_ = result->jump;
