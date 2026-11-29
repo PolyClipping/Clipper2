@@ -115,6 +115,13 @@ namespace Clipper2Lib {
 		// a loop split off as a twist lies inside its owner, and is pending until judged
 		bool is_twist = false;
 		bool is_pending = false;
+		// the sweep's type for a ring it closed, until a split or redirect makes it stale
+		bool is_sweep_ring = false;
+		bool is_sweep_outer = false;
+		// placed where the sweep nests it, so rings the sweep put beside it can share its parent
+		bool nests_as_sweep = false;
+		// joined into its owner before closing, so the sweep nests rings beside it as beside its owner
+		bool is_joined = false;
 		// Lazily built during PolyTree nesting; only valid once pts is stable.
 		std::unique_ptr<StripeIndex> pip_index;
 
@@ -188,6 +195,13 @@ namespace Clipper2Lib {
 		OutPt* op2 = nullptr;
 		HorzJoin() {}
 		explicit HorzJoin(OutPt* ltr, OutPt* rtl) : op1(ltr), op2(rtl) { }
+	};
+
+	// a y range of input that the sweep crosses without the active edge list emptying
+	struct SweepBand {
+		int64_t top;
+		int64_t bottom;
+		bool is_small;
 	};
 
 #ifdef USINGZ
@@ -305,6 +319,7 @@ namespace Clipper2Lib {
 		bool curr_x_at_top_ = false;
 		bool minima_list_sorted_ = false;
 		bool using_polytree_ = false;
+		std::vector<SweepBand> sweep_bands_;
 		Active* actives_ = nullptr;
 		Active *sel_ = nullptr;
 		//OutPts, OutRecs and Actives live here until CleanUp. Deleted Actives
@@ -340,6 +355,7 @@ namespace Clipper2Lib {
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
 		bool IsContributingClosed(const Active &e) const;
 		inline bool IsContributingOpen(const Active &e) const;
+		inline bool CheckBoundsImpl(OutRec* outrec);
 		void SetWindCountForClosedPathEdge(Active &edge);
 		void SetWindCountForOpenPathEdge(Active &e);
 		void InsertLocalMinimaIntoAEL(int64_t bot_y);
@@ -404,6 +420,8 @@ namespace Clipper2Lib {
 		void CleanCollinear(OutRec* outrec);
 		bool CheckBounds(OutRec* outrec);
 		bool CheckSplitOwner(OutRec* outrec, OutRecList* splits);
+		bool IsInputSmall(const OutRec* outrec);
+		void CheckSweepOwner(OutRec* outrec, OutRec* sweep_owner, PolyPath* polypath);
 		void RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath);
 #ifdef USINGZ
 		ZCallback64 zCallback_ = nullptr;

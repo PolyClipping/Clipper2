@@ -317,3 +317,30 @@ TEST(Clipper2Tests, TestPolytreeHoles10) // #973
   EXPECT_TRUE(solution.Count() == 1 && solution[0]->Count() == 2);
 }
 
+TEST(Clipper2Tests, TestPolytreeHoles11)
+{
+  // the last subject ring lies beside the first output ring, but its first two vertices test inside it, so it was
+  // nested there as a hole
+  Paths64 subject = {
+      MakePath({ 145,49,  -84,-41,  55,28 }),
+      MakePath({ 0,0,  -7,-2,  -91,-44,  -73,-31 }),
+      MakePath({ 245,79,  16,-12,  154,58 }),
+      MakePath({ 99,30,  93,27,  7,-16,  26,-1 })
+  };
+  Paths64 clip = {
+      MakePath({ 3,-1,  -37,0,  -87,-49 }),
+      MakePath({ 100,29,  61,29,  12,-19 })
+  };
+
+  Clipper64 c;
+  c.PreserveCollinear(true);
+  c.AddSubject(subject);
+  c.AddClip(clip);
+  PolyTree64 solution;
+  c.Execute(ClipType::Difference, FillRule::Negative, solution);
+
+  ASSERT_EQ(solution.Count(), 3);
+
+  for (size_t i = 0; i < solution.Count(); ++i)
+    EXPECT_EQ(solution[i]->Count(), 0);
+}

@@ -77,3 +77,63 @@ TEST(Clipper2Tests, TestPolytreeUnion3)
   Clipper2Lib::PolyTree64 solution;
   clipper.Execute(ClipType::Union, FillRule::EvenOdd, solution);
 }
+
+TEST(Clipper2Tests, TestPolytreeUnion4) // #15
+{
+  // T's long edge runs within half a unit inside Q's, so two of T's vertices test inside Q though the third is far out
+  // T and Q must stay siblings when other rings change the sweep owner chain
+  const Path64 t = MakePath(std::vector<int64_t>{ 4748932818, -23578113538, -3129393671, -35034508648, 1654977405,
+    -36206664564 });
+  const Path64 q = MakePath(std::vector<int64_t>{ -37415879889, 51928432191, -147238353879, -107771683778,
+    -83358307491, -151700673374, 26464166499, 7999442595 });
+  const auto box = [](int64_t left, int64_t top, int64_t right, int64_t bottom)
+  {
+    return MakePath(std::vector<int64_t>{ left, top, right, top, right, bottom, left, bottom });
+  };
+  // two bars on the left that the sweep chains Q's nesting through
+  const Path64 bar1 = box(-200000000000, -160000000000, -199999999990, -107771683778);
+  const Path64 bar2 = box(-300000000000, -170000000000, -299999999990, -107771683778);
+  // the same second bar reaching down to Q's lowest point, so it is placed before Q
+  const Path64 long_bar2 = box(-300000000000, -170000000000, -299999999990, 51928432191);
+  // a frame whose hole holds everything else
+  const Path64 frame = box(-500000000000, -500000000000, 500000000000, 500000000000);
+  const Path64 frame_hole = box(-400000000000, 400000000000, 400000000000, -400000000000);
+  // a small box between T and Q when T closes
+  const Path64 gap_box = box(0, -36206664570, 16, -36206664560);
+  // a square beyond 2^44 that shares no scanline with T and Q
+  const Path64 far = box(0, int64_t(1) << 45, 16, (int64_t(1) << 45) + 16);
+  // two legs left of Q that join above it, after Q closes against the right leg
+  const Path64 fork = MakePath(std::vector<int64_t>{ -1000000000000, -200000000000, -999999999904, -200000000000,
+    -999999999904, 200000000000, -999999999936, 200000000000, -999999999936, -175000000000, -999999999968,
+    -175000000000, -999999999968, 200000000000, -1000000000000, 200000000000 });
+
+  const auto check = [&](const Paths64& subject, bool framed, size_t count)
+  {
+    Clipper64 clipper;
+    clipper.AddSubject(subject);
+    clipper.AddClip({ q });
+    PolyTree64 solution;
+    clipper.Execute(ClipType::Union, FillRule::NonZero, solution);
+
+    if (framed)
+    {
+      ASSERT_EQ(solution.Count(), 1);
+      ASSERT_EQ(solution[0]->Count(), 1);
+    }
+
+    const PolyPath64& rings = framed ? *solution[0]->Child(0) : solution;
+
+    ASSERT_EQ(rings.Count(), count);
+
+    for (size_t i = 0; i < rings.Count(); ++i)
+      EXPECT_EQ(rings.Child(i)->Count(), 0);
+  };
+
+  check({ t }, false, 2);
+  check({ t, bar1, bar2 }, false, 4);
+  check({ t, bar1, bar2, frame, frame_hole }, true, 4);
+  check({ t, bar1, long_bar2, frame, frame_hole }, true, 4);
+  check({ t, gap_box }, false, 3);
+  check({ t, far }, false, 3);
+  check({ t, fork }, false, 3);
+}

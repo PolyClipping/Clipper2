@@ -427,10 +427,24 @@ namespace Clipper2Lib {
   inline void SetOwner(OutRec* outrec, OutRec* new_owner)
   {
     //precondition1: new_owner is never null
-    new_owner->owner = GetRealOutRec(new_owner->owner);
+    OutRec* owner = GetRealOutRec(new_owner->owner);
+
+    if (owner != new_owner->owner)
+    {
+      new_owner->owner = owner;
+      new_owner->is_sweep_ring = false;
+    }
+
     OutRec* tmp = new_owner;
+
     while (tmp && tmp != outrec) tmp = tmp->owner;
-    if (tmp) new_owner->owner = outrec->owner;
+
+    if (tmp)
+    {
+      new_owner->owner = outrec->owner;
+      new_owner->is_sweep_ring = false;
+    }
+
     outrec->owner = new_owner;
   }
 
@@ -935,6 +949,7 @@ namespace Clipper2Lib {
     crossing_ops_.clear();
 #endif
     arena_.Release();
+    sweep_bands_.clear();
   }
 
 
@@ -1617,10 +1632,14 @@ namespace Clipper2Lib {
       if (using_polytree_)
       {
         Active* e = GetPrevHotEdge(e1);
+        outrec.is_sweep_ring = true;
+        outrec.is_sweep_outer = IsFront(e1);
+
         if (!e)
           outrec.owner = nullptr;
         else
           SetOwner(&outrec, e->outrec);
+
         // nb: outRec.owner here is likely NOT the real
         // owner but this will be checked in RecursiveCheckOwners()
       }
@@ -1686,7 +1705,10 @@ namespace Clipper2Lib {
       e1.outrec->pts = nullptr;
     }
     else
+    {
       SetOwner(e2.outrec, e1.outrec);
+      e2.outrec->is_joined = !e2.outrec->is_open;
+    }
 
     //and e1 and e2 are maxima and are about to be dropped from the Actives list.
     e1.outrec = nullptr;
@@ -2033,6 +2055,7 @@ namespace Clipper2Lib {
 
     double area2 = AreaTriangle(ip, splitOp->pt, splitOp->next->pt);
     double absArea2 = std::fabs(area2);
+    outrec->is_sweep_ring = false;
 
     // de-link splitOp and splitOp.next from the path
     // while inserting the intersection point
@@ -2808,6 +2831,7 @@ namespace Clipper2Lib {
 
       if (or1 == or2) // 'join' is really a split
       {
+        or1->is_sweep_ring = false;
         or2 = NewOutRec();
         or2->pts = op1b;
         FixOutRecPts(or2);
@@ -2847,6 +2871,10 @@ namespace Clipper2Lib {
       }
       else // joining, not splitting
       {
+        if (!or2->is_sweep_ring || or1->is_sweep_outer != or2->is_sweep_outer) or1->is_sweep_ring = false;
+
+        // the sweep's side tests against or2 say nothing about or1, so a chain through or2 must stop
+        or2->is_sweep_ring = false;
         or2->pts = nullptr;
         if (using_polytree_)
         {
@@ -3504,7 +3532,7 @@ namespace Clipper2Lib {
     else return true;
   }
 
-  bool ClipperBase::CheckBounds(OutRec* outrec)
+  inline bool ClipperBase::CheckBoundsImpl(OutRec* outrec)
   {
     if (!outrec->pts) return false;
     if (!outrec->bounds.IsEmpty()) return true;
@@ -3514,6 +3542,11 @@ namespace Clipper2Lib {
         return false;}
     outrec->bounds = GetBounds(outrec->path);
     return true;
+  }
+
+  bool ClipperBase::CheckBounds(OutRec* outrec)
+  {
+    return CheckBoundsImpl(outrec);
   }
 
   bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits)
@@ -3537,11 +3570,14 @@ namespace Clipper2Lib {
       if (split->splits && CheckSplitOwner(outrec, split->splits))
         return true;    
 
-      if (!CheckBounds(split) || !split->bounds.Contains(outrec->bounds) ||
+      if (!CheckBoundsImpl(split) || !split->bounds.Contains(outrec->bounds) ||
         !Path2ContainsPath1Indexed(outrec->pts, split, pip_index_threshold_)) continue;
      
       if (!IsValidOwner(outrec, split)) // split is owned by outrec! (#957)
-          split->owner = outrec->owner;
+      {
+        split->owner = outrec->owner;
+        split->is_sweep_ring = false;
+      }
 
       outrec->owner = split;
       return true;
@@ -3550,28 +3586,159 @@ namespace Clipper2Lib {
     return false;
   }
 
+  // A vertex near the boundary can change sides after rounding
+  static bool HasVertexClearlyOn(OutPt* op1, OutPt* op2, PointInPolygonResult side)
+  {
+    constexpr int64_t k = 2;
+    OutPt* op = op1;
+
+    do
+    {
+      const Point64& p = op->pt;
+
+      if (PointInOpPolygon(p, op2) == side && PointInOpPolygon(Point64(p.x - k, p.y - k), op2) == side &&
+        PointInOpPolygon(Point64(p.x + k, p.y - k), op2) == side &&
+        PointInOpPolygon(Point64(p.x - k, p.y + k), op2) == side &&
+        PointInOpPolygon(Point64(p.x + k, p.y + k), op2) == side) return true;
+
+      op = op->next;
+    } while (op != op1);
+
+    return false;
+  }
+
+  // Beyond 2^44 the sweep's rounding has nested rings where they don't lie. Only edges in the ring's band can share a
+  // scanline with it, so input elsewhere can't change where the sweep closes it
+  bool ClipperBase::IsInputSmall(const OutRec* outrec)
+  {
+    constexpr int64_t limit = int64_t(1) << 44;
+
+    if (sweep_bands_.empty())
+    {
+      for (const LocalMinima& lm : minima_list_)
+      {
+        const Vertex* v = lm.vertex;
+        SweepBand band = { v->pt.y, v->pt.y, true };
+
+        do
+        {
+          band.top = std::min(band.top, v->pt.y);
+          band.bottom = std::max(band.bottom, v->pt.y);
+          band.is_small = band.is_small && std::llabs(v->pt.x) <= limit && std::llabs(v->pt.y) <= limit;
+          v = v->next;
+        } while ((v->flags & VertexFlags::LocalMin) == VertexFlags::Empty);
+
+        // the edge into the next minimum spans up to it
+        band.bottom = std::max(band.bottom, v->pt.y);
+        sweep_bands_.push_back(band);
+      }
+
+      std::sort(sweep_bands_.begin(), sweep_bands_.end(),
+        [](const SweepBand& a, const SweepBand& b) { return a.top < b.top; });
+      size_t n = 0;
+
+      for (const SweepBand& band : sweep_bands_)
+      {
+        if (n && band.top <= sweep_bands_[n - 1].bottom)
+        {
+          sweep_bands_[n - 1].bottom = std::max(sweep_bands_[n - 1].bottom, band.bottom);
+          sweep_bands_[n - 1].is_small = sweep_bands_[n - 1].is_small && band.is_small;
+        }
+        else
+          sweep_bands_[n++] = band;
+      }
+
+      sweep_bands_.resize(n);
+    }
+
+    auto band = std::upper_bound(sweep_bands_.begin(), sweep_bands_.end(), outrec->bounds.top,
+      [](int64_t y, const SweepBand& b) { return y < b.top; });
+    return band != sweep_bands_.begin() && std::prev(band)->is_small;
+  }
+
+  // An unplaced sibling keeps its sweep owner, and one placed as the sweep has it holds the parent the sweep gives it,
+  // so a sibling of the ring's sweep type adds no nesting level, and nor does a ring joined into its owner
+  static bool IsSweepSibling(const OutRec* owner, const OutRec* outrec)
+  {
+    return (owner->is_sweep_ring && owner->is_sweep_outer == outrec->is_sweep_outer &&
+      (!owner->polypath || owner->nests_as_sweep)) || owner->is_joined;
+  }
+
+  // At a ring's close the region right of the previous hot edge is the ring's exterior, which settles containment
+  // exactly where vertex tests can't, as when the rings overlap by under a unit (#15)
+  void ClipperBase::CheckSweepOwner(OutRec* outrec, OutRec* sweep_owner, PolyPath* polypath)
+  {
+    if (!sweep_owner->is_sweep_ring) return;
+
+    // an owner the sweep left unowned goes to the root unchanged, so it nests as the sweep has it before it's placed
+    const bool at_root = !sweep_owner->polypath && !sweep_owner->owner && CheckBoundsImpl(sweep_owner);
+
+    if (!at_root && (!sweep_owner->polypath || !sweep_owner->nests_as_sweep)) return;
+
+    const bool inside = sweep_owner->is_sweep_outer != outrec->is_sweep_outer;
+    OutRec* expected = inside ? sweep_owner : sweep_owner->owner;
+
+    if (outrec->owner != expected)
+    {
+      if ((!inside && outrec->owner != sweep_owner) || !IsInputSmall(outrec) || HasVertexClearlyOn(outrec->pts,
+        sweep_owner->pts, inside ? PointInPolygonResult::IsOutside : PointInPolygonResult::IsInside)) return;
+
+      outrec->owner = expected;
+
+      if (expected && !expected->polypath)
+        RecursiveCheckOwners(expected, polypath);
+    }
+
+    outrec->nests_as_sweep = true;
+  }
+
   void ClipperBase::RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath)
   {
     // pre-condition: outrec will have valid bounds
     // post-condition: if a valid path, outrec will have a polypath
 
     if (outrec->polypath || outrec->bounds.IsEmpty()) return;
+
+    OutRec* sweep_owner = outrec->is_sweep_ring ? outrec->owner : nullptr;
+
+    while (sweep_owner && sweep_owner->is_joined) sweep_owner = sweep_owner->owner;
+
+    bool sweep_chain = outrec->is_sweep_ring;
+    OutRec* chain_end = nullptr;
+
     // a twist's owner was checked when it was kept, and its corners on the owner's boundary leave containment ambiguous
     while (outrec->owner && !outrec->is_twist)
     {
       if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits)) break;
-      if (outrec->owner->pts && CheckBounds(outrec->owner) &&
+
+      if (outrec->owner->pts && CheckBoundsImpl(outrec->owner) &&
         outrec->owner->bounds.Contains(outrec->bounds) &&
-        Path2ContainsPath1Indexed(outrec->pts, outrec->owner, pip_index_threshold_)) break;
+        Path2ContainsPath1Indexed(outrec->pts, outrec->owner, pip_index_threshold_))
+      {
+        chain_end = outrec->owner;
+        break;
+      }
+
+      sweep_chain = sweep_chain && IsSweepSibling(outrec->owner, outrec);
       outrec->owner = outrec->owner->owner;
     }
 
+    if (outrec->owner && !outrec->owner->polypath)
+      RecursiveCheckOwners(outrec->owner, polypath);
+
+    // the chain ends at the root or inside a ring of the other type, as the sweep has it if that ring nests so
+    outrec->nests_as_sweep = sweep_chain && (!outrec->owner || (outrec->owner == chain_end &&
+      chain_end->is_sweep_ring && chain_end->is_sweep_outer != outrec->is_sweep_outer && chain_end->nests_as_sweep));
+
+    // past same-type siblings, the ring the climb accepts is the one the sweep puts the ring beside
+    if (sweep_chain && chain_end && chain_end->is_sweep_ring && chain_end->is_sweep_outer == outrec->is_sweep_outer)
+      sweep_owner = chain_end;
+
+    if (sweep_owner)
+      CheckSweepOwner(outrec, sweep_owner, polypath);
+
     if (outrec->owner)
-    {
-      if (!outrec->owner->polypath)
-        RecursiveCheckOwners(outrec->owner, polypath);
       outrec->polypath = outrec->owner->polypath->AddChild(outrec->path);
-    }
     else
       outrec->polypath = polypath->AddChild(outrec->path);
   }
