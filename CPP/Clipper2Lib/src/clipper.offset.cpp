@@ -668,8 +668,10 @@ void ClipperOffset::OffsetPolygon(Group& group, const Path64& path)
 {
 	const size_t n = path.size();
 	path_out.clear();
+	// as with concave_crossings_, a corner made from the crossing keeps its vertex's z and skips the Z callback
+	const bool shrinking = group.outer_sign != 0 && delta_ < 0 && delta_ > -0x1p44 && !deltaCallback64_;
 
-	if (!concave_crossings_ || n < 3)
+	if ((!concave_crossings_ && !shrinking) || n < 3)
 	{
 		for (Path64::size_type j = 0, k = n - 1; j < n; k = j, ++j)
 			OffsetPoint(group, path, j, k);
@@ -687,8 +689,8 @@ void ClipperOffset::OffsetPolygon(Group& group, const Path64& path)
 
 void ClipperOffset::OffsetPolygonCrossings(Group& group, const Path64& path)
 {
-	// Before rounding, both incident strips cover the loop a concave join adds, so with nonnegative input the region
-	// stays filled without it. The reach sums stop the loops removed at an edge's two ends relying on the same strip.
+	// Before rounding, both incident strips cover a concave join's loop, so dropping it leaves the region unchanged
+	// unless another path's offset winds there. The reach sums stop two dropped loops relying on one strip.
 	const size_t n = path.size();
 
 	// beyond this a double can't place the crossing, or the sweep its edges, to within a unit
@@ -700,8 +702,13 @@ void ClipperOffset::OffsetPolygonCrossings(Group& group, const Path64& path)
 	// how far each edge must reach past vertex j for its join to become the crossing, 0 if it can't
 	auto reach = [&](size_t j, size_t k) {
 		const double sin_a = CrossProduct(norms[j], norms[k]);
+		const double cos_a = DotProduct(norms[j], norms[k]);
 
-		if (sin_a * group_delta_ >= 0 || DotProduct(norms[j], norms[k]) < 0) return 0.0;
+		if (sin_a * group_delta_ >= 0 || cos_a < 0) return 0.0;
+
+		// when shrinking, only where rounding can move a tip across the other offset edge. Rounding the crossing can
+		// still leave a sliver about a unit wide where a shape is shrunk past its width.
+		if (!concave_crossings_ && std::fabs(group_delta_) * (1 - cos_a) >= 2) return 0.0;
 
 		const size_t next = (j + 1 == n) ? 0 : j + 1;
 

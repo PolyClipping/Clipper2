@@ -1006,3 +1006,27 @@ TEST(Clipper2Tests, TestOffsetsNearReversedConcaveJoins)
   ASSERT_EQ(flat.size(), 1u);
   EXPECT_EQ(PointInPolygon(Point64(12, 16), flat[0]), PointInPolygonResult::IsInside);
 }
+
+TEST(Clipper2Tests, TestOffsetsShrinkingNearlyFlatJoins)
+{
+  // a circle of radius 25000 with 111 vertices, so each offset tip lies within a unit of the other offset line
+  Path64 circle;
+
+  for (int i = 0; i < 111; ++i)
+  {
+    const double a = 2 * PI * i / 111;
+    circle.emplace_back(std::llround(156176 + 25000 * std::cos(a)), std::llround(149930 + 25000 * std::sin(a)));
+  }
+
+  // rounding left a 1-unit edge beside some corners
+  for (double delta : { -50.0, -364.0 })
+  {
+    const Paths64 solution = InflatePaths({ circle }, delta, JoinType::Miter, EndType::Polygon, 1.2);
+    ASSERT_EQ(solution.size(), 1u);
+    const Path64& ring = solution[0];
+    ASSERT_EQ(ring.size(), circle.size());
+
+    for (size_t j = 0, k = ring.size() - 1; j < ring.size(); k = j++)
+      EXPECT_GE(DistanceSqr(ring[k], ring[j]), 100.0);
+  }
+}
