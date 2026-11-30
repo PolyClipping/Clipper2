@@ -1743,11 +1743,15 @@ namespace Clipper2Lib {
   {
     outrec = GetRealOutRec(outrec);
     if (!outrec || outrec->is_open) return;
-    if (!IsValidClosedPath(outrec->pts))
+    // rings split off while cleaning are triangles, which cleaning leaves as they are, so by a twist's turn every ring
+    // but the pending twists has its final winding
+    if (!IsValidClosedPath(outrec->pts) || (outrec->is_pending && !IsTwistARegion(outrec)))
     {
       DisposeOutPts(outrec);
       return;
     }
+
+    outrec->is_pending = false;
 
     OutPt* startOp = outrec->pts, * op2 = startOp;
     for (; ; )
@@ -1774,6 +1778,204 @@ namespace Clipper2Lib {
       if (op2 == startOp) break;
     }
     FixSelfIntersects(outrec);
+  }
+
+  static bool IsInRange(const Point64& pt)
+  {
+    return pt.x <= MAX_COORD && pt.x >= MIN_COORD && pt.y <= MAX_COORD && pt.y >= MIN_COORD;
+  }
+
+  // Adds the winding of edge a->b around q, whose coordinates are in half units. Returns false when q is on the edge,
+  // or when an end is out of range and the doubled coordinates could overflow.
+  static bool AddEdgeWinding(const Point64& a, const Point64& b, const Point64& q, int& wind)
+  {
+    if (!IsInRange(a) || !IsInRange(b)) return false;
+
+    const Point64 a2(2 * a.x, 2 * a.y), b2(2 * b.x, 2 * b.y);
+
+    if ((a2.y <= q.y) == (b2.y <= q.y))
+      return !(a2.y == q.y && (a2.x == q.x || (b2.y == q.y && (a2.x < q.x) != (b2.x < q.x))));
+
+    const int side = CrossProductSign(a2, b2, q);
+
+    if (side == 0) return false;
+
+    if ((b2.y > a2.y) == (side > 0)) wind += side;
+
+    return true;
+  }
+
+  static bool IsFilledWinding(int wind, FillRule fillrule)
+  {
+    switch (fillrule)
+    {
+    case FillRule::EvenOdd: return wind & 1;
+    case FillRule::NonZero: return wind != 0;
+    case FillRule::Positive: return wind > 0;
+    default: return wind < 0;
+    }
+  }
+
+  // Whether segment a-b meets the interior of triangle t or runs along part of one of its sides, by exact separating
+  // axes
+  static bool SegmentEntersTriangle(const Point64* t, const Point64& a, const Point64& b)
+  {
+    if (a == b) return false;
+
+    const int orient = CrossProductSign(t[0], t[1], t[2]);
+    bool along_side = false;
+    int below = 0, above = 0;
+
+    for (int i = 0; i < 3; ++i)
+    {
+      const int side_a = CrossProductSign(t[i], t[(i + 1) % 3], a);
+      const int side_b = CrossProductSign(t[i], t[(i + 1) % 3], b);
+
+      if (side_a == 0 && side_b == 0)
+        along_side = true;
+      else if (side_a != orient && side_b != orient)
+        return false;
+
+      const int side = CrossProductSign(a, b, t[i]);
+      below += side < 0;
+      above += side > 0;
+    }
+
+    return along_side || (below && above);
+  }
+
+  // Rounding a neck narrower than a unit can twist it into an X, leaving a triangular loop beyond it with the
+  // opposite sign. The loop is a real region when, at a point q inside it and inside the rest of the ring, the
+  // input's answer is the one the loop claims, and no point of the loop farther than near_dist from the input can
+  // differ from q. The answer changes only across input edges and the ring's winding only across its own edges, so
+  // each such edge entering the loop may leave beyond it, as seen from q, only a piece within near_dist of one input
+  // edge. No other ring may enter the loop.
+  bool ClipperBase::IsTwistARegion(OutRec* twist) const
+  {
+    // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
+    constexpr double near_dist = 0.7;
+    // relative to ip, doubles below this give distances to within a thousandth of a unit
+    constexpr int64_t local_limit = int64_t(1) << 40;
+    const OutRec* outrec = twist->owner;
+    const Point64 ip = twist->pts->pt;
+    const Point64 corners[3] = { ip, twist->pts->next->pt, twist->pts->next->next->pt };
+    const auto is_local = [&ip](const Point64& pt)
+    {
+      return std::abs(pt.x - ip.x) < local_limit && std::abs(pt.y - ip.y) < local_limit;
+    };
+    const auto is_near = [&ip](const Point64& pt, const Point64& s0, const Point64& s1)
+    {
+      const auto local = [&ip](const Point64& p) { return PointD(double(p.x - ip.x), double(p.y - ip.y)); };
+      const PointD p = local(pt);
+      return DistanceSqr(p, GetClosestPointOnSegment(p, local(s0), local(s1))) < near_dist * near_dist;
+    };
+
+    if (!std::all_of(corners, corners + 3, IsInRange) || !is_local(corners[1]) || !is_local(corners[2])) return false;
+
+    // q is the loop's centroid, rounded to half units
+    const Point64 q(2 * ip.x + std::llround(2.0 * double(corners[1].x - ip.x + corners[2].x - ip.x) / 3),
+      2 * ip.y + std::llround(2.0 * double(corners[1].y - ip.y + corners[2].y - ip.y) / 3));
+    const int orient = CrossProductSign(corners[0], corners[1], corners[2]);
+    int loop_wind = 0;
+
+    for (int i = 0; i < 3; ++i)
+      if (!AddEdgeWinding(corners[i], corners[(i + 1) % 3], q, loop_wind)) return false;
+
+    const auto is_strictly_inside = [&corners, orient](const Point64& pt)
+    {
+      return CrossProductSign(corners[0], corners[1], pt) == orient &&
+        CrossProductSign(corners[1], corners[2], pt) == orient &&
+        CrossProductSign(corners[2], corners[0], pt) == orient;
+    };
+    // the part of the loop beyond u-v from q is its corners there and a chord that u-v spans when neither end is
+    // inside the loop, so it's all near s0-s1 when they are
+    const auto cut_is_near = [&](const Point64& u, const Point64& v, const Point64& s0, const Point64& s1)
+    {
+      const int q_side = CrossProductSign(Point64(2 * u.x, 2 * u.y), Point64(2 * v.x, 2 * v.y), q);
+      return !is_strictly_inside(u) && !is_strictly_inside(v) && is_near(u, s0, s1) && is_near(v, s0, s1) &&
+        std::all_of(corners, corners + 3,
+          [&](const Point64& c) { return CrossProductSign(u, v, c) * q_side > 0 || is_near(c, s0, s1); });
+    };
+    // edges outside these bounds can't come within near_dist of the loop
+    const int64_t left = std::min({ corners[0].x, corners[1].x, corners[2].x }) - 1;
+    const int64_t right = std::max({ corners[0].x, corners[1].x, corners[2].x }) + 1;
+    const int64_t top = std::min({ corners[0].y, corners[1].y, corners[2].y }) - 1;
+    const int64_t bottom = std::max({ corners[0].y, corners[1].y, corners[2].y }) + 1;
+    std::vector<std::pair<Point64, Point64>> near_edges;
+    int wind[2] = { 0, 0 };
+
+    for (const auto& lm : minima_list_)
+    {
+      if (lm.is_open) continue;
+
+      int& w = wind[lm.polytype == PathType::Clip];
+      const Vertex* v = lm.vertex;
+
+      // each closed path's edges run from one local minimum to the next
+      do
+      {
+        const Point64& u0 = v->pt;
+        const Point64& u1 = v->next->pt;
+
+        if (!AddEdgeWinding(u0, u1, q, w)) return false;
+
+        if (std::max(u0.x, u1.x) >= left && std::min(u0.x, u1.x) <= right &&
+          std::max(u0.y, u1.y) >= top && std::min(u0.y, u1.y) <= bottom)
+        {
+          const bool local = is_local(u0) && is_local(u1);
+
+          if (SegmentEntersTriangle(corners, u0, u1) && (!local || !cut_is_near(u0, u1, u0, u1))) return false;
+
+          if (local) near_edges.emplace_back(u0, u1);
+        }
+
+        v = v->next;
+      } while ((v->flags & VertexFlags::LocalMin) == VertexFlags::Empty);
+    }
+
+    int rest_wind = 0, other_wind = 0;
+
+    for (OutRec* ring : outrec_list_)
+    {
+      if (ring == twist || ring->is_open || !IsValidClosedPath(ring->pts)) continue;
+
+      OutPt* op = ring->pts;
+      int twist_wind = 0;
+
+      do
+      {
+        const Point64& u = op->pt;
+        const Point64& v = op->next->pt;
+        int& ring_wind = ring == outrec ? rest_wind : ring->is_pending ? twist_wind : other_wind;
+
+        if (!AddEdgeWinding(u, v, q, ring_wind)) return false;
+
+        if (SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
+          std::none_of(near_edges.begin(), near_edges.end(),
+            [&](const auto& s) { return cut_is_near(u, v, s.first, s.second); }))) return false;
+
+        op = op->next;
+      } while (op != ring->pts);
+
+      // a twist not yet judged may still go
+      if (twist_wind != 0) return false;
+    }
+
+    // inside an outer ring the loop claims a hole with nothing else there, and inside a hole ring an island. In a
+    // PolyTree the loop becomes a child of the ring, so the ring must be at the depth its winding claims.
+    if (loop_wind == 0 || rest_wind != -loop_wind || other_wind != (rest_wind > 0 ? 0 : 1) ||
+      (using_polytree_ && (!outrec->polypath || outrec->polypath->IsHole() != (rest_wind < 0)))) return false;
+
+    const bool subj = IsFilledWinding(wind[0], fillrule_), clip = IsFilledWinding(wind[1], fillrule_);
+
+    switch (cliptype_)
+    {
+    case ClipType::Intersection: return (subj && clip) == (rest_wind < 0);
+    case ClipType::Union: return (subj || clip) == (rest_wind < 0);
+    case ClipType::Difference: return (subj && !clip) == (rest_wind < 0);
+    case ClipType::Xor: return (subj != clip) == (rest_wind < 0);
+    default: return false;
+    }
   }
 
   void ClipperBase::DoSplitOp (OutRec* outrec, OutPt* splitOp)
@@ -1824,11 +2026,16 @@ namespace Clipper2Lib {
     // So the only way for these areas to have the same sign is if
     // the split triangle is larger than the path containing prevOp or
     // if there's more than one self-intersection.
-    if (absArea2 >= 1 &&
-      (absArea2 > absArea1 || (area2 > 0) == (area1 > 0)))
+    // A smaller loop of the opposite sign is a twist. It becomes a candidate hole (or island) of the ring, which
+    // CleanCollinear discards unless the input shows it is a real region.
+    const bool is_twist = absArea2 <= absArea1 && (area2 > 0) != (area1 > 0);
+
+    if (absArea2 >= 1)
     {
       OutRec* newOr = NewOutRec();
-      newOr->owner = outrec->owner;
+      newOr->owner = is_twist ? outrec : outrec->owner;
+      newOr->is_twist = is_twist;
+      newOr->is_pending = is_twist;
 
       splitOp->outrec = newOr;
       splitOp->next->outrec = newOr;
@@ -1839,7 +2046,7 @@ namespace Clipper2Lib {
       splitOp->prev = newOp;
       splitOp->next->next = newOp;
 
-      if (using_polytree_)
+      if (using_polytree_ && !is_twist)
       {
         if (Path2ContainsPath1(prevOp, newOp))
         {
@@ -3304,7 +3511,8 @@ namespace Clipper2Lib {
     // post-condition: if a valid path, outrec will have a polypath
 
     if (outrec->polypath || outrec->bounds.IsEmpty()) return;
-    while (outrec->owner)
+    // a twist's owner was checked when it was kept, and its corners on the owner's boundary leave containment ambiguous
+    while (outrec->owner && !outrec->is_twist)
     {
       if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits)) break;
       if (outrec->owner->pts && CheckBounds(outrec->owner) &&

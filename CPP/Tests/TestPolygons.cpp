@@ -387,3 +387,22 @@ TEST(Clipper2Tests, TestReusedClipperMatchesFreshClipper)
     }
   }
 }
+
+TEST(Clipper2Tests, TestUnionKeepsHoleBetweenTouchingContours) // #17
+{
+  // the subject's vertex at 8467159,-916142 lies 0.35 units right of the clip's edge, so the output ring passed
+  // through it from both sides and crossed itself there. The notch beyond the crossing was discarded as a twist.
+  Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 9035040,-1518829, 8467159,-916142, 3130000,0,
+    3351655,4512897, 2983653,4903454, -4290000,1480000, 2860000,-7470000 }) };
+  Clipper2Lib::Paths64 clip = {
+    Clipper2Lib::MakePath({ 6864912,5923282, -155381,8234882, 9645694,-2166911 }) };
+  const Clipper2Lib::Point64 notch(4982938, 1198918);
+
+  Clipper2Lib::Paths64 solution = Clipper2Lib::Union(subject, clip, Clipper2Lib::FillRule::NonZero);
+  ASSERT_EQ(solution.size(), 2);
+
+  for (const Clipper2Lib::Path64& path : solution)
+    EXPECT_EQ(Clipper2Lib::PointInPolygon(notch, path), Clipper2Lib::PointInPolygonResult::IsInside);
+
+  EXPECT_NE(Clipper2Lib::IsPositive(solution[0]), Clipper2Lib::IsPositive(solution[1]));
+}

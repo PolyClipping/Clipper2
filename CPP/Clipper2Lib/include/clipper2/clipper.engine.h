@@ -112,6 +112,9 @@ namespace Clipper2Lib {
 		Rect64 bounds = {};
 		Path64 path;
 		bool is_open = false;
+		// a loop split off as a twist lies inside its owner, and is pending until judged
+		bool is_twist = false;
+		bool is_pending = false;
 		// Lazily built during PolyTree nesting; only valid once pts is stable.
 		std::unique_ptr<StripeIndex> pip_index;
 
@@ -368,6 +371,7 @@ namespace Clipper2Lib {
 		Active *DoMaxima(Active &e);
 		void JoinOutrecPaths(Active &e1, Active &e2);
 		void FixSelfIntersects(OutRec* outrec);
+		bool IsTwistARegion(OutRec* twist) const;
 		void DoSplitOp(OutRec* outRec, OutPt* splitOp);
 
 		inline void AddTrialHorzJoin(OutPt* op);
