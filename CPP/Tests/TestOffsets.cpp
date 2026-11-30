@@ -987,3 +987,22 @@ TEST(Clipper2Tests, TestOffsetsNonNegativeInputKeepsRegion)
   EXPECT_EQ(offset(short_edge, JoinType::Round, 474.5, true), offset(short_edge, JoinType::Round, 474.5, false));
   EXPECT_EQ(offset(sharp_turn, JoinType::Round, 10, true), offset(sharp_turn, JoinType::Round, 10, false));
 }
+
+TEST(Clipper2Tests, TestOffsetsNearReversedConcaveJoins)
+{
+  // shrinking a needle far past its width must leave nothing, whatever its tip joins add
+  const Paths64 needle = { { {0, 0}, {100, 0}, {50, 1} } };
+  EXPECT_TRUE(InflatePaths(needle, -10000, JoinType::Bevel, EndType::Polygon).empty());
+  EXPECT_TRUE(InflatePaths(needle, -10000, JoinType::Miter, EndType::Polygon, 200).empty());
+  EXPECT_TRUE(InflatePaths(needle, -10000, JoinType::Round, EndType::Polygon, 2, 10000).empty());
+
+  // growing an outer far past the width of its needle-shaped hole must close the hole
+  const Paths64 needle_hole = { { {-50000, -50000}, {50000, -50000}, {50000, 50000}, {-50000, 50000} },
+    { {0, -1000}, {0, -999}, {25, -1000} } };
+  EXPECT_EQ(InflatePaths(needle_hole, 10000, JoinType::Bevel, EndType::Polygon).size(), 1u);
+
+  // an exact reversal is not concave, so it keeps its round cap
+  const Paths64 flat = InflatePaths(Paths64{ { {6, 8}, {9, 12}, {0, 0} } }, 10, JoinType::Round, EndType::Polygon);
+  ASSERT_EQ(flat.size(), 1u);
+  EXPECT_EQ(PointInPolygon(Point64(12, 16), flat[0]), PointInPolygonResult::IsInside);
+}

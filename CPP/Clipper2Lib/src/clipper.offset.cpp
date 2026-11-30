@@ -623,7 +623,12 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 		return;
 	}
 
-	if (cos_a > -0.999 && (sin_a * group_delta_ < 0)) // test for concavity first (#593)
+	// A closed path loops at near reversals too, as no join type reliably cancels an over-shrunk tip's inverted copy.
+	// There its points give the turn, since at an exact reversal the normals' cross product can take either sign.
+	const bool concave = cos_a > -0.999 ? sin_a * group_delta_ < 0 : group.end_type == EndType::Polygon &&
+		CrossProductSign(path[k], path[j], path[j + 1 == path.size() ? 0 : j + 1]) * group_delta_ < 0;
+
+	if (concave) // test for concavity first (#593)
 	{
 		// is concave
 		// by far the simplest way to construct concave joins, especially those joining very 
