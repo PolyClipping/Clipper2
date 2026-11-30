@@ -1030,3 +1030,20 @@ TEST(Clipper2Tests, TestOffsetsShrinkingNearlyFlatJoins)
       EXPECT_GE(DistanceSqr(ring[k], ring[j]), 100.0);
   }
 }
+
+TEST(Clipper2Tests, TestOffsetsArcStepsOutOfRange)
+{
+  // so tight an arc tolerance on so large a delta needs more arc steps than an int holds
+  const Paths64 square = { { {0, 0}, {1000, 0}, {1000, 1000}, {0, 1000} } };
+  const Paths64 point = { { {0, 0} } };
+
+  for (const Paths64& paths : { square, point })
+  {
+    ClipperOffset co(2.0, 0x1p-26);
+    co.AddPaths(paths, JoinType::Round, EndType::Polygon);
+    Paths64 solution;
+    co.Execute(0x1p33, solution);
+    EXPECT_EQ(co.ErrorCode(), range_error_i);
+    EXPECT_TRUE(solution.empty());
+  }
+}

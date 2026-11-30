@@ -9,6 +9,7 @@
 
 #include "clipper2/clipper.h"
 #include "clipper2/clipper.offset.h"
+#include <climits>
 
 CLIPPER2_NO_FP_CONTRACT
 
@@ -575,6 +576,16 @@ void ClipperOffset::DoRound(const Path64& path, size_t j, size_t k, double angle
 	// so the arc steps need recalculating for *every* vertex.
 	if (deltaCallback64_) SetArcSteps(group_delta_);
 
+	// an arc needing more steps than an int holds can't be built, so the offset fails
+	const double steps = std::ceil(steps_per_rad_ * std::abs(angle)); // #448, #456
+
+	if (!(steps <= INT_MAX)) error_code_ |= range_error_i;
+
+	// once the offset has failed its solution is dropped, so no further arc is worth building
+	if (error_code_) return;
+
+	const int step_count = static_cast<int>(steps);
+
 	Point64 pt = path[j];
 	PointD offsetVec = PointD(norms[k].x * group_delta_, norms[k].y * group_delta_);
 
@@ -584,8 +595,8 @@ void ClipperOffset::DoRound(const Path64& path, size_t j, size_t k, double angle
 #else
     path_out.emplace_back(pt.x + offsetVec.x, pt.y + offsetVec.y);
 #endif
-	int steps = static_cast<int>(std::ceil(steps_per_rad_ * std::abs(angle))); // #448, #456
-	for (int i = 1; i < steps; ++i) // ie 1 less than steps
+
+	for (int i = 1; i < step_count; ++i) // ie 1 less than steps
 	{
 		offsetVec = PointD(offsetVec.x * step_cos_ - step_sin_ * offsetVec.y,
 			offsetVec.x * step_sin_ + offsetVec.y * step_cos_);
@@ -595,6 +606,7 @@ void ClipperOffset::DoRound(const Path64& path, size_t j, size_t k, double angle
         path_out.emplace_back(pt.x + offsetVec.x, pt.y + offsetVec.y);
 #endif
 	}
+
     path_out.emplace_back(GetPerpendic(path[j], norms[j], group_delta_));
 }
 
@@ -865,8 +877,15 @@ void ClipperOffset::DoGroupOffset(Group& group)
 				if (deltaCallback64_) SetArcSteps(group_delta_);
 
 				double radius = abs_delta;
-                size_t steps = steps_per_rad_ > 0 ? static_cast<size_t>(std::ceil(steps_per_rad_ * 2 * PI)) : 0; //#617
-				path_out = Ellipse(pt, radius, radius, steps);
+
+				// a point's circle is held to the limit DoRound sets for an arc
+				const double steps = std::ceil(steps_per_rad_ * 2 * PI); //#617
+
+				if (!(steps <= INT_MAX)) error_code_ |= range_error_i;
+
+				if (error_code_) return;
+
+				path_out = Ellipse(pt, radius, radius, static_cast<size_t>(steps));
 #ifdef USINGZ
 				for (auto& p : path_out) p.z = pt.z;
 #endif
@@ -1153,6 +1172,7 @@ void ClipperOffset::ExecuteInternal(double delta)
 			DoGroupOffset(*git);
 			if (!error_code_) continue; // all OK
 			solution->clear();
+			break;
 		}
 	}
 
