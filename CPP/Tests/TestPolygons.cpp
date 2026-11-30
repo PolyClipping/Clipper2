@@ -431,3 +431,17 @@ TEST(Clipper2Tests, TestUnionKeepsHoleBetweenTouchingContours) // #17
 
   EXPECT_NE(Clipper2Lib::IsPositive(solution[0]), Clipper2Lib::IsPositive(solution[1]));
 }
+
+TEST(Clipper2Tests, TestDifferenceKeepsCornerWhereRingsJoin)
+{
+  // the edges into 10,6 bound one filled region but belonged to different output rings when they were joined near
+  // 14,8, so the ring ran straight from 68,35 to 239,97 and dropped the 634.5 square units between them
+  Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 239,97, 10,6, 148,76 }),
+    Clipper2Lib::MakePath({ 93,48, 86,44, 0,3, 19,17 }) };
+  Clipper2Lib::Paths64 clip = { Clipper2Lib::MakePath({ 92,48, 56,48, 6,0 }) };
+  Clipper2Lib::Paths64 solution = Clipper2Lib::Difference(subject, clip, Clipper2Lib::FillRule::Negative);
+
+  ASSERT_EQ(solution.size(), 1);
+  EXPECT_EQ(Clipper2Lib::PointInPolygon(Clipper2Lib::Point64(107, 47), solution[0]),
+    Clipper2Lib::PointInPolygonResult::IsInside);
+}
