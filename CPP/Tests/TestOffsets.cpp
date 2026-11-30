@@ -919,3 +919,71 @@ TEST(Clipper2Tests, TestOffsetsInsignificantDeltaDropsOpenPaths)
     EXPECT_EQ(solution, InflatePaths(Paths64{ square }, 0.3, JoinType::Miter, EndType::Polygon));
   }
 }
+
+TEST(Clipper2Tests, TestOffsetsNonNegativeInputKeepsRegion)
+{
+  auto offset = [](const Paths64& paths, JoinType join_type, double delta, bool non_negative,
+                   double arc_tolerance = 0.0) {
+    ClipperOffset co(2.0, arc_tolerance);
+    co.NonNegativeInput(non_negative);
+    co.AddPaths(paths, join_type, EndType::Polygon);
+    Paths64 solution;
+    co.Execute(delta, solution);
+    return solution;
+  };
+
+  // axis-aligned teeth and an integer delta make every crossing exact
+  const int64_t top = 300, bottom = 100, gap = 50;
+  Path64 comb = { {0, 0}, {450, 0}, {450, 300} };
+
+  for (int64_t x = 400; x >= 0; x -= 100)
+  {
+    comb.emplace_back(x, top);
+    comb.emplace_back(x, bottom);
+    comb.emplace_back(x - gap, bottom);
+    comb.emplace_back(x - gap, top);
+  }
+
+  comb.erase(comb.end() - 2, comb.end());
+  const Path64 hole = { {200, 15}, {200, 85}, {320, 85}, {320, 55}, {260, 55}, {260, 15} };
+
+  EXPECT_TRUE(Xor(offset({ comb, hole }, JoinType::Round, 10, true), offset({ comb, hole }, JoinType::Round, 10, false),
+                  FillRule::NonZero).empty());
+
+  // the bend's offset edges cross at (111.55, 123.1), unless arc steps beyond a quarter turn disable the crossing
+  const Paths64 bend = { { {0, 0}, {200, 0}, {200, 100}, {100, 100}, {70, 140}, {0, 140} } };
+  const Paths64 crossed = offset(bend, JoinType::Round, 23.1, true);
+  ASSERT_EQ(crossed.size(), 1u);
+  EXPECT_NE(std::find(crossed[0].begin(), crossed[0].end(), Point64(112, 123)), crossed[0].end());
+  EXPECT_EQ(offset(bend, JoinType::Round, 23.1, true, 23.1), offset(bend, JoinType::Round, 23.1, false, 23.1));
+
+  // each corner of the hole needs 11 units of its 15-unit edges, so two corners can't share one
+  const Paths64 narrow_hole = { { {0, 0}, {100, 0}, {100, 100}, {0, 100} },
+    { {40, 40}, {40, 55}, {55, 55}, {55, 40} } };
+  EXPECT_EQ(offset(narrow_hole, JoinType::Round, 10, true).size(), 1u);
+
+  // a join with an edge reaching where doubles are coarser than a unit keeps its loop, as the sweep would round
+  // that edge onto a crossing 123 units away
+  const int64_t far = int64_t{ 3 } << 58, side = 4096, zero = 0;
+  const Paths64 reach_far = { { Point64(side, zero), Point64(zero, zero), Point64(-far, far), Point64(-far - side, far),
+    Point64(-far - side, -side), Point64(side, -side) } };
+  EXPECT_EQ(offset(reach_far, JoinType::Round, 320, true), offset(reach_far, JoinType::Round, 320, false));
+
+  // a group of another join type keeps every group's concave loops
+  auto with_square = [&bend](bool non_negative) {
+    ClipperOffset co;
+    co.NonNegativeInput(non_negative);
+    co.AddPaths(bend, JoinType::Round, EndType::Polygon);
+    co.AddPath({ {500, 0}, {600, 0}, {600, 100}, {500, 100} }, JoinType::Square, EndType::Polygon);
+    Paths64 solution;
+    co.Execute(23.1, solution);
+    return solution;
+  };
+  EXPECT_EQ(with_square(true), with_square(false));
+
+  // an edge too short to reach past its concave end, and a concave turn of more than 90 degrees, keep their loops
+  const Paths64 short_edge = { { {5230, 3140}, {5270, 3120}, {3880, 4160}, {2000, 0} } };
+  const Paths64 sharp_turn = { { {297, 198}, {269, 147}, {287, 186}, {250, 108} } };
+  EXPECT_EQ(offset(short_edge, JoinType::Round, 474.5, true), offset(short_edge, JoinType::Round, 474.5, false));
+  EXPECT_EQ(offset(sharp_turn, JoinType::Round, 10, true), offset(sharp_turn, JoinType::Round, 10, false));
+}

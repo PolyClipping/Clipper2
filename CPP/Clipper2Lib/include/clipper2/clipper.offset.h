@@ -71,6 +71,8 @@ private:
 	double arc_tolerance_ = 0.0;
 	bool preserve_collinear_ = false;
 	bool reverse_solution_ = false;
+	bool non_negative_input_ = false;
+	bool concave_crossings_ = false;
 
 #ifdef USINGZ
 	ZCallback64 zCallback64_ = nullptr;
@@ -87,6 +89,7 @@ private:
 	void BuildNormals(const Path64& path);
 	void SetArcSteps(double delta);
 	void OffsetPolygon(Group& group, const Path64& path);
+	void OffsetPolygonCrossings(Group& group, const Path64& path);
 	void OffsetOpenJoined(Group& group, const Path64& path);
 	void OffsetOpenPath(Group& group, const Path64& path, EndType end_type);
 	void OffsetPoint(Group& group, const Path64& path, size_t j, size_t k);
@@ -126,6 +129,13 @@ public:
 	
 	bool ReverseSolution() const { return reverse_solution_; }
 	void ReverseSolution(bool reverse_solution) {reverse_solution_ = reverse_solution;}
+
+	// Enable only when the combined input winds nowhere negatively after group orientation, as for any boolean
+	// result. Growing round offsets then emit some concave joins as the single point where their offset edges
+	// cross. That rounds differently, so boundaries may move by about a unit and features narrower than that may
+	// open or close. Under USINGZ, output z values and z callback invocations may differ.
+	bool NonNegativeInput() const { return non_negative_input_; }
+	void NonNegativeInput(bool non_negative_input) { non_negative_input_ = non_negative_input; }
 
 #ifdef USINGZ
 	void SetZCallback(ZCallback64 cb) { zCallback64_ = cb; }

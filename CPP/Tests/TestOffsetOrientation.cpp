@@ -253,6 +253,13 @@ TEST(Clipper2Tests, TestOffsettingStrayHoles) {
   const Clipper2Lib::Path64 poking = MakeSquare(80, 40, 40, true);
   EXPECT_LT(Clipper2Lib::Area(Clipper2Lib::InflatePaths({ outer, poking }, 10, Clipper2Lib::JoinType::Miter,
     Clipper2Lib::EndType::Polygon)), 120 * 120);
+
+  // round joins keep the loops of its concave corners too, since NonNegativeInput is off by default
+  const Clipper2Lib::Paths64 rounded = Clipper2Lib::InflatePaths({ outer, poking }, 10, Clipper2Lib::JoinType::Round,
+    Clipper2Lib::EndType::Polygon);
+  ASSERT_EQ(rounded.size(), 1);
+  EXPECT_EQ(Clipper2Lib::PointInPolygon(Clipper2Lib::Point64(115, 45), rounded[0]),
+    Clipper2Lib::PointInPolygonResult::IsInside);
 }
 
 static Clipper2Lib::Paths64 OffsetGroups(const std::vector<Clipper2Lib::Paths64>& groups, double delta)

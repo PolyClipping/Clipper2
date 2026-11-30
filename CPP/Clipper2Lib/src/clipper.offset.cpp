@@ -661,14 +661,69 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 
 void ClipperOffset::OffsetPolygon(Group& group, const Path64& path)
 {
+	const size_t n = path.size();
 	path_out.clear();
-	for (Path64::size_type j = 0, k = path.size() - 1; j < path.size(); k = j, ++j)
-		OffsetPoint(group, path, j, k);
+
+	if (!concave_crossings_ || n < 3)
+	{
+		for (Path64::size_type j = 0, k = n - 1; j < n; k = j, ++j)
+			OffsetPoint(group, path, j, k);
+	}
+	else
+	{
+		OffsetPolygonCrossings(group, path);
+	}
 
 	// a reversed group's outers come out negative, but the solution's outers are always positive
 	if (group.is_reversed) std::reverse(path_out.begin(), path_out.end());
 
 	solution->emplace_back(path_out);
+}
+
+void ClipperOffset::OffsetPolygonCrossings(Group& group, const Path64& path)
+{
+	// Before rounding, both incident strips cover the loop a concave join adds, so with nonnegative input the region
+	// stays filled without it. The reach sums stop the loops removed at an edge's two ends relying on the same strip.
+	const size_t n = path.size();
+
+	// beyond this a double can't place the crossing, or the sweep its edges, to within a unit
+	const double limit = 0x1p52 - 2 * std::fabs(group_delta_);
+	auto in_range = [limit](const Point64& pt) {
+		return std::fabs(static_cast<double>(pt.x)) < limit && std::fabs(static_cast<double>(pt.y)) < limit;
+	};
+
+	// how far each edge must reach past vertex j for its join to become the crossing, 0 if it can't
+	auto reach = [&](size_t j, size_t k) {
+		const double sin_a = CrossProduct(norms[j], norms[k]);
+
+		if (sin_a * group_delta_ >= 0 || DotProduct(norms[j], norms[k]) < 0) return 0.0;
+
+		const size_t next = (j + 1 == n) ? 0 : j + 1;
+
+		if (!in_range(path[k]) || !in_range(path[j]) || !in_range(path[next]))
+			return 0.0;
+
+		return std::fabs(group_delta_ * sin_a) + 1.0; // a unit for rounding
+	};
+
+	const double reach_first = reach(0, n - 1);
+	double reach_k = reach(n - 1, n - 2);
+	double reach_j = reach_first;
+
+	for (Path64::size_type j = 0, k = n - 1; j < n; k = j, ++j)
+	{
+		const size_t next = (j + 1 == n) ? 0 : j + 1;
+		const double reach_next = next ? reach(next, j) : reach_first;
+
+		if (reach_j > 0 && reach_k + reach_j <= std::sqrt(DistanceSqr(path[k], path[j])) &&
+			reach_j + reach_next <= std::sqrt(DistanceSqr(path[j], path[next])))
+			DoMiter(path, j, k, DotProduct(norms[j], norms[k]));
+		else
+			OffsetPoint(group, path, j, k);
+
+		reach_k = reach_j;
+		reach_j = reach_next;
+	}
 }
 
 void ClipperOffset::OffsetOpenJoined(Group& group, const Path64& path)
@@ -763,6 +818,8 @@ void ClipperOffset::DoGroupOffset(Group& group)
 
 	if (group.join_type == JoinType::Round || group.end_type == EndType::Round)
 		SetArcSteps(group_delta_);
+
+	concave_crossings_ = concave_crossings_ && steps_per_rad_ * PI >= 2;
 
 	//double min_area = PI * Sqr(group_delta_);
 	Paths64::const_iterator path_in_it = group.paths_in.cbegin();
@@ -1069,6 +1126,9 @@ void ClipperOffset::ExecuteInternal(double delta)
 	}
 	else
 	{
+		concave_crossings_ = non_negative_input_ && delta > 0 && delta < 0x1p44 && !deltaCallback64_ &&
+			std::all_of(groups_.cbegin(), groups_.cend(), [](const Group& g) {
+				return g.join_type == JoinType::Round && g.end_type == EndType::Polygon; });
 
 		temp_lim_ = (miter_limit_ <= 1) ?
 			2.0 :
