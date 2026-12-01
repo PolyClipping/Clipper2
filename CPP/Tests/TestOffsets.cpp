@@ -1047,3 +1047,11 @@ TEST(Clipper2Tests, TestOffsetsArcStepsOutOfRange)
     EXPECT_TRUE(solution.empty());
   }
 }
+
+TEST(Clipper2Tests, TestOffsetsSquarePointBeyondInt)
+{
+  // a point's square can be wider than an int
+  const Paths64 solution = InflatePaths(Paths64{ { {0, 0} } }, 0x1p33, JoinType::Square, EndType::Polygon);
+  ASSERT_EQ(solution.size(), 1u);
+  EXPECT_DOUBLE_EQ(Area(solution[0]), 0x1p68);
+}
