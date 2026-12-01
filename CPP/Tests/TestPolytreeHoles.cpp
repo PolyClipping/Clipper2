@@ -344,3 +344,42 @@ TEST(Clipper2Tests, TestPolytreeHoles11)
   for (size_t i = 0; i < solution.Count(); ++i)
     EXPECT_EQ(solution[i]->Count(), 0);
 }
+
+TEST(Clipper2Tests, TestPolytreeHoles12)
+{
+  // a spike split off the hole and then discarded used to lead the small island past the hole to the outer ring
+  Paths64 subject = {
+      MakePath({ 4661987,-3338246,  -5139091,7063548,  1881207,4751949 }),
+      MakePath({ -1632099,3341729,  -1632028,3340963,  -1632028,3340964,  -1632100,3341728 }),
+      MakePath({ 114,24,  -944,-209,  112,26 }),
+      MakePath({ -457,3365,  -207,2965,  -707,2965 })
+  };
+  Paths64 clip = {
+      MakePath({ -9273705,308667,  -1632049,3341562,  -1853707,-1171336,  3483452,-2087477,  4051333,-2690164 })
+  };
+
+  Clipper64 c;
+  c.AddSubject(subject);
+  c.AddClip(clip);
+  PolyTree64 solution;
+  c.Execute(ClipType::Union, FillRule::Negative, solution);
+  const PolyPath64* deepest = &solution;
+  bool deeper = true;
+
+  while (deeper)
+  {
+    deeper = false;
+
+    for (const auto& child : *deepest)
+    {
+      if (PointInPolygon(Point64(2, 1), child->Polygon()) == PointInPolygonResult::IsInside)
+      {
+        deepest = child.get();
+        deeper = true;
+        break;
+      }
+    }
+  }
+
+  EXPECT_EQ(deepest->Level(), 3u);
+}

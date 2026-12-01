@@ -265,6 +265,7 @@ namespace Clipper2Lib {
   inline void DisposeOutPts(OutRec* outrec)
   {
     outrec->pts = nullptr;
+    outrec->is_disposed = true;
   }
 
 
@@ -3555,7 +3556,7 @@ namespace Clipper2Lib {
     return CheckBoundsImpl(outrec);
   }
 
-  bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits)
+  bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits, OutRec* skip_owner)
   {
     // nb: use indexing (not an iterator) in case 'splits' is modified inside this loop (#1029)
     for (size_t idx = 0; idx < splits->size(); ++idx)
@@ -3566,14 +3567,17 @@ namespace Clipper2Lib {
         if (split->recursive_split == outrec) continue;
         split->recursive_split = outrec; // emptied OutRecs can reference each other
 
-        if (CheckSplitOwner(outrec, split->splits)) return true; //#942
+        if (CheckSplitOwner(outrec, split->splits, skip_owner)) return true; //#942
       }
 
+      const bool disposed = split->is_disposed;
       split = GetRealOutRec(split);
-      if (!split || split == outrec || split->recursive_split == outrec) continue;
+
+      // a disposed split leads on to its source's owner, which is no piece of the source
+      if (!split || split == outrec || (disposed && split == skip_owner) || split->recursive_split == outrec) continue;
       split->recursive_split = outrec; // prevent infinite loops
 
-      if (split->splits && CheckSplitOwner(outrec, split->splits))
+      if (split->splits && CheckSplitOwner(outrec, split->splits, skip_owner))
         return true;    
 
       if (!CheckBoundsImpl(split) || !split->bounds.Contains(outrec->bounds) ||
@@ -3711,18 +3715,26 @@ namespace Clipper2Lib {
 
     bool sweep_chain = outrec->is_sweep_ring;
     OutRec* chain_end = nullptr;
+    // a disposed split leads past its source to the source's owner, which the search then skips. Once the ring lies in
+    // an owner's bounds but not inside it, they may overlap by under a unit, and from there a disposed split counts as
+    // before
+    bool skip_disposed = true;
 
     // a twist's owner was checked when it was kept, and its corners on the owner's boundary leave containment ambiguous
     while (outrec->owner && !outrec->is_twist)
     {
-      if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits)) break;
+      if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits,
+        skip_disposed ? GetRealOutRec(outrec->owner->owner) : nullptr)) break;
 
-      if (outrec->owner->pts && CheckBoundsImpl(outrec->owner) &&
-        outrec->owner->bounds.Contains(outrec->bounds) &&
-        Path2ContainsPath1Indexed(outrec->pts, outrec->owner, pip_index_threshold_))
+      if (outrec->owner->pts && CheckBoundsImpl(outrec->owner) && outrec->owner->bounds.Contains(outrec->bounds))
       {
-        chain_end = outrec->owner;
-        break;
+        if (Path2ContainsPath1Indexed(outrec->pts, outrec->owner, pip_index_threshold_))
+        {
+          chain_end = outrec->owner;
+          break;
+        }
+
+        skip_disposed = false;
       }
 
       sweep_chain = sweep_chain && IsSweepSibling(outrec->owner, outrec);

@@ -122,6 +122,8 @@ namespace Clipper2Lib {
 		bool nests_as_sweep = false;
 		// joined into its owner before closing, so the sweep nests rings beside it as beside its owner
 		bool is_joined = false;
+		// emptied other than by a join, so its owner doesn't stand in for it
+		bool is_disposed = false;
 		// Lazily built during PolyTree nesting; only valid once pts is stable.
 		std::unique_ptr<StripeIndex> pip_index;
 
@@ -419,7 +421,7 @@ namespace Clipper2Lib {
 		bool ExecuteInternal(ClipType ct, FillRule ft, bool use_polytrees);
 		void CleanCollinear(OutRec* outrec);
 		bool CheckBounds(OutRec* outrec);
-		bool CheckSplitOwner(OutRec* outrec, OutRecList* splits);
+		bool CheckSplitOwner(OutRec* outrec, OutRecList* splits, OutRec* skip_owner);
 		bool IsInputSmall(const OutRec* outrec);
 		void CheckSweepOwner(OutRec* outrec, OutRec* sweep_owner, PolyPath* polypath);
 		void RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath);
