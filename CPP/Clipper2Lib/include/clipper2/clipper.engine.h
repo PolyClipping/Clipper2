@@ -389,7 +389,7 @@ namespace Clipper2Lib {
 		Active *DoMaxima(Active &e);
 		void JoinOutrecPaths(Active &e1, Active &e2);
 		void FixSelfIntersects(OutRec* outrec);
-		bool IsTwistARegion(OutRec* twist) const;
+		bool IsTwistARegion(OutRec* twist, OutRec** waits_for = nullptr) const;
 		void DoSplitOp(OutRec* outRec, OutPt* splitOp);
 
 		inline void AddTrialHorzJoin(OutPt* op);

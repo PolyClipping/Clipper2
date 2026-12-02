@@ -470,3 +470,22 @@ TEST(Clipper2Tests, TestUnionKeepsHoleAroundIsland)
   EXPECT_EQ(winding(Clipper2Lib::Point64(4000000, 1000000)), 0);
   EXPECT_EQ(winding(Clipper2Lib::Point64(4930000, 1150000)), 1);
 }
+
+TEST(Clipper2Tests, TestUnionKeepsThinLobe)
+{
+  // the crossing rounds onto a vertex beside it, leaving one lobe a triangle about 140 long and 1.4 wide that two
+  // close vertices made look like an artefact
+  Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 4983885,1171476, 4983984,1171376, 4983788,1171580,
+    4983894,1171485 }) };
+  Clipper2Lib::Paths64 solution = Clipper2Lib::Union(subject, Clipper2Lib::FillRule::NonZero);
+  int winding = 0;
+
+  for (const Clipper2Lib::Path64& path : solution)
+  {
+    if (Clipper2Lib::PointInPolygon(Clipper2Lib::Point64(4983888, 1171474), path) ==
+      Clipper2Lib::PointInPolygonResult::IsInside)
+      winding += Clipper2Lib::IsPositive(path) ? 1 : -1;
+  }
+
+  EXPECT_EQ(winding, 1);
+}

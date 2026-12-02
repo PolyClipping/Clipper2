@@ -1797,7 +1797,10 @@ namespace Clipper2Lib {
     if (!outrec || outrec->is_open) return;
     // rings split off while cleaning are triangles, which cleaning leaves as they are, so by a twist's turn every ring
     // but the pending twists has its final winding
-    if (!IsValidClosedPath(outrec->pts) || (outrec->is_pending && !IsTwistARegion(outrec)))
+    const bool judged = outrec->is_pending;
+
+    if (!outrec->pts || outrec->pts->next == outrec->pts || outrec->pts->next == outrec->pts->prev ||
+      (outrec->is_pending && !IsTwistARegion(outrec)))
     {
       DisposeOutPts(outrec);
       return;
@@ -1818,7 +1821,7 @@ namespace Clipper2Lib {
         if (op2 == outrec->pts) outrec->pts = op2->prev;
 
         op2 = DisposeOutPt(op2);
-        if (!IsValidClosedPath(op2))
+        if (op2->next == op2 || op2->next == op2->prev)
         {
           DisposeOutPts(outrec);
           return;
@@ -1830,6 +1833,33 @@ namespace Clipper2Lib {
       if (op2 == startOp) break;
     }
     FixSelfIntersects(outrec);
+
+    // a very small triangle, whether cleaning or splitting left it, stays only where the input shows it's a region.
+    // It waits at the end of the list for a twist around it to be judged, and then lies inside it if it stays.
+    if (judged || !outrec->pts || !IsVerySmallTriangle(*outrec->pts)) return;
+
+    OutRec* twist = nullptr;
+
+    if (IsTwistARegion(outrec, &twist)) return;
+
+    if (!twist)
+    {
+      DisposeOutPts(outrec);
+      return;
+    }
+
+    OutRec* later = NewOutRec();
+    later->owner = twist;
+    later->is_pending = true;
+    later->pts = outrec->pts;
+    DisposeOutPts(outrec);
+    OutPt* op = later->pts;
+
+    do
+    {
+      op->outrec = later;
+      op = op->next;
+    } while (op != later->pts);
   }
 
   static bool IsInRange(const Point64& pt)
@@ -1904,13 +1934,13 @@ namespace Clipper2Lib {
   // edge. No other ring may enter the loop. A path or ring wholly inside the loop and beyond near_dist of its sides
   // is left out, its winding at q too, since the loop claims only the region around it. A PolyTree may already have
   // nested such a ring under the rest of the ring instead of under the loop, so there it still counts.
-  bool ClipperBase::IsTwistARegion(OutRec* twist) const
+  bool ClipperBase::IsTwistARegion(OutRec* twist, OutRec** waits_for) const
   {
     // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
     constexpr double near_dist = 0.7;
     // relative to ip, doubles below this give distances to within a thousandth of a unit
     constexpr int64_t local_limit = int64_t(1) << 40;
-    const OutRec* outrec = twist->owner;
+    const OutRec* outrec = twist->is_twist ? twist->owner : nullptr;
     const Point64 ip = twist->pts->pt;
     const Point64 corners[3] = { ip, twist->pts->next->pt, twist->pts->next->next->pt };
     const auto is_local = [&ip](const Point64& pt)
@@ -1925,6 +1955,19 @@ namespace Clipper2Lib {
     };
 
     if (!std::all_of(corners, corners + 3, IsInRange) || !is_local(corners[1]) || !is_local(corners[2])) return false;
+
+    // a small triangle is a region only when it has room for a point near_dist from each of its sides
+    if (IsVerySmallTriangle(*twist->pts))
+    {
+      // from the close pair, whose differences are at most 1, the doubled area is exact
+      const int k = PtsReallyClose(corners[0], corners[1]) ? 0 : PtsReallyClose(corners[1], corners[2]) ? 1 : 2;
+      const Point64& a = corners[k], & b = corners[(k + 1) % 3], & c = corners[(k + 2) % 3];
+      const int64_t twice_area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      const double perimeter =
+        std::sqrt(DistanceSqr(a, b)) + std::sqrt(DistanceSqr(b, c)) + std::sqrt(DistanceSqr(c, a));
+
+      if (double(std::llabs(twice_area)) < near_dist * perimeter) return false;
+    }
 
     // q is the loop's centroid, rounded to half units
     const Point64 q(2 * ip.x + std::llround(2.0 * double(corners[1].x - ip.x + corners[2].x - ip.x) / 3),
@@ -2020,13 +2063,27 @@ namespace Clipper2Lib {
         op = op->next;
       } while (op != ring->pts);
 
-      // a twist not yet judged may still go
-      if (twist_wind != 0) return false;
+      // a twist not yet judged may still go, so a small triangle waits for it
+      if (twist_wind != 0)
+      {
+        if (!waits_for) return false;
+
+        *waits_for = ring;
+      }
     }
+
+    if (waits_for && *waits_for) return false;
 
     // inside an outer ring the loop claims a hole with nothing else there, and inside a hole ring an island. In a
     // PolyTree the loop becomes a child of the ring, so the ring must be at the depth its winding claims.
-    if (loop_wind == 0 || rest_wind != -loop_wind || other_wind != (rest_wind > 0 ? 0 : 1) ||
+    if (!outrec)
+    {
+      // a lone small triangle claims an island where nothing else is filled, or a hole in one outer ring
+      if (loop_wind == 0 || other_wind != (loop_wind > 0 ? 0 : 1)) return false;
+
+      rest_wind = -loop_wind;
+    }
+    else if (loop_wind == 0 || rest_wind != -loop_wind || other_wind != (rest_wind > 0 ? 0 : 1) ||
       (using_polytree_ && (!outrec->polypath || outrec->polypath->IsHole() != (rest_wind < 0)))) return false;
 
     const bool subj = IsFilledWinding(wind[0], fillrule_), clip = IsFilledWinding(wind[1], fillrule_);
@@ -3546,8 +3603,7 @@ namespace Clipper2Lib {
         op2 = op2->next;
     }
 
-    if (!isOpen && path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
-    else return true;
+    return true;
   }
 
   inline bool ClipperBase::CheckBoundsImpl(OutRec* outrec)
@@ -3877,7 +3933,10 @@ namespace Clipper2Lib {
       else
         op2 = op2->next;
     }
-    if (path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
+
+    // CleanCollinear judged the closed ones
+    if (isOpen && path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
+
     return true;
   }
 
