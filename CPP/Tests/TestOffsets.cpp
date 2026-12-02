@@ -1055,3 +1055,48 @@ TEST(Clipper2Tests, TestOffsetsSquarePointBeyondInt)
   ASSERT_EQ(solution.size(), 1u);
   EXPECT_DOUBLE_EQ(Area(solution[0]), 0x1p68);
 }
+
+TEST(Clipper2Tests, TestOffsetsDeltaOutOfRange)
+{
+  const Paths64 square = { { {0, 0}, {1000, 0}, {1000, 1000}, {0, 1000} } };
+  const Paths64 line = { { {0, 0}, {1000, 0} } };
+  const Paths64 point = { { {0, 0} } };
+
+  auto expect_range_error = [](const Paths64& paths, EndType et, const DeltaCallback64& cb, double delta) {
+    ClipperOffset co;
+    co.AddPaths(paths, JoinType::Miter, et);
+    Paths64 solution;
+
+    if (cb) co.Execute(cb, solution);
+    else co.Execute(delta, solution);
+
+    EXPECT_EQ(co.ErrorCode(), range_error_i);
+    EXPECT_TRUE(solution.empty());
+  };
+
+  // every delta entry point must report the same range error
+  for (double delta : { 0x1p61, -0x1p61, std::numeric_limits<double>::infinity(),
+    std::numeric_limits<double>::quiet_NaN() })
+  {
+    const DeltaCallback64 always = [delta](const Path64&, const PathD&, size_t, size_t) { return delta; };
+    const DeltaCallback64 start = [delta](const Path64&, const PathD&, size_t j, size_t) { return j ? 10.0 : delta; };
+    const DeltaCallback64 end = [delta](const Path64&, const PathD&, size_t j, size_t) { return j ? delta : 10.0; };
+    expect_range_error(square, EndType::Polygon, nullptr, delta);
+    expect_range_error(square, EndType::Polygon, always, delta);
+    expect_range_error(line, EndType::Butt, start, delta);
+    expect_range_error(line, EndType::Butt, end, delta);
+    expect_range_error(point, EndType::Polygon, always, delta);
+  }
+
+  // a delta in range with a large miter limit can still carry points past int64, or past MAX_COORD
+  for (const auto& [triangle, miter_limit] : { std::pair{ Path64{ {0, -1}, {8, 0}, {0, 1} }, 9.0 },
+    std::pair{ Path64{ {-12, 0}, {12, 0}, {0, 5} }, 6.0 } })
+  {
+    ClipperOffset co(miter_limit);
+    co.AddPaths(Paths64{ triangle }, JoinType::Miter, EndType::Polygon);
+    Paths64 solution;
+    co.Execute(0x1p60, solution);
+    EXPECT_EQ(co.ErrorCode(), range_error_i);
+    EXPECT_TRUE(solution.empty());
+  }
+}

@@ -36,6 +36,25 @@ const double arc_const = 0.002; // <-- 1/500
 // Miscellaneous methods
 //------------------------------------------------------------------------------
 
+// a delta past MAX_COORD, infinite or NaN can put offset points beyond what Point64 holds
+static bool DeltaInRange(double delta, int& error_code)
+{
+	if (std::fabs(delta) < max_coord) return true;
+
+	error_code |= range_error_i;
+	return false;
+}
+
+// the unions that tidy an offset need its points within MAX_COORD, which a large delta or miter can carry it past
+static bool InCoordRange(const Rect64& bounds, int& error_code)
+{
+	if (bounds.left >= MIN_COORD && bounds.top >= MIN_COORD && bounds.right <= MAX_COORD && bounds.bottom <= MAX_COORD)
+		return true;
+
+	error_code |= range_error_i;
+	return false;
+}
+
 // adds a * b, or subtracts it, to the 128-bit two's complement value hi:lo, wrapping around
 static void AddProduct(uint64_t& hi, uint64_t& lo, int64_t a, int64_t b, bool subtract)
 {
@@ -558,15 +577,20 @@ void ClipperOffset::DoSquare(const Path64& path, size_t j, size_t k)
 void ClipperOffset::DoMiter(const Path64& path, size_t j, size_t k, double cos_a)
 {
 	double q = group_delta_ / (cos_a + 1);
+	const double x = path[j].x + (norms[k].x + norms[j].x) * q;
+	const double y = path[j].y + (norms[k].y + norms[j].y) * q;
+
+	// a large miter limit can carry a sharp join's point past what Point64 holds, even with delta in range
+	if (!(std::fabs(x) < 0x1p63 && std::fabs(y) < 0x1p63))
+	{
+		error_code_ |= range_error_i;
+		return;
+	}
+
 #ifdef USINGZ
-    path_out.emplace_back(
-		path[j].x + (norms[k].x + norms[j].x) * q,
-		path[j].y + (norms[k].y + norms[j].y) * q,
-        path[j].z);
+	path_out.emplace_back(x, y, path[j].z);
 #else
-    path_out.emplace_back(
-		path[j].x + (norms[k].x + norms[j].x) * q,
-        path[j].y + (norms[k].y + norms[j].y) * q);
+	path_out.emplace_back(x, y);
 #endif
 }
 
@@ -628,7 +652,10 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 	if (deltaCallback64_) {
 		group_delta_ = deltaCallback64_(path, norms, j, k);
 		if (group.is_reversed) group_delta_ = -group_delta_;
+
+		if (!DeltaInRange(group_delta_, error_code_)) return;
 	}
+
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
 	{
         path_out.emplace_back(path[j]);
@@ -770,6 +797,8 @@ void ClipperOffset::OffsetOpenPath(Group& group, const Path64& path, EndType end
 	// do the line start cap
 	if (deltaCallback64_) group_delta_ = deltaCallback64_(path, norms, 0, 0);
 
+	if (!DeltaInRange(group_delta_, error_code_)) return;
+
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
         path_out.emplace_back(path[0]);
 	else
@@ -801,6 +830,8 @@ void ClipperOffset::OffsetOpenPath(Group& group, const Path64& path, EndType end
 	// do the line end cap
 	if (deltaCallback64_)
 		group_delta_ = deltaCallback64_(path, norms, highI, highI);
+
+	if (!DeltaInRange(group_delta_, error_code_)) return;
 
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
         path_out.emplace_back(path[highI]);
@@ -865,6 +896,8 @@ void ClipperOffset::DoGroupOffset(Group& group)
 				group_delta_ = (group.is_reversed) ? -point_delta : point_delta;
 				abs_delta = std::fabs(group_delta_);
 			}
+
+			if (!DeltaInRange(point_delta, error_code_)) return;
 
 			// a point can only grow, so the caller's delta decides and not the group's orientation
 			if (point_delta < 1) continue;
@@ -1116,6 +1149,8 @@ void ClipperOffset::InitClipper(Clipper64& c)
 
 void ClipperOffset::KeepGrownRegions()
 {
+	if (!InCoordRange(GetBounds(solution->back()), error_code_)) return;
+
 	// growth is always wound positively, so a positive union removes the eroded regions
 	Clipper64 c;
 	InitClipper(c);
@@ -1131,7 +1166,9 @@ void ClipperOffset::KeepGrownRegions()
 void ClipperOffset::ExecuteInternal(double delta)
 {
 	error_code_ = 0;
-	if (groups_.size() == 0) return;
+
+	if (!DeltaInRange(delta, error_code_) || groups_.size() == 0) return;
+
 	solution->reserve(CalcSolutionCapacity());
 	SetGroupOrientations();
 
@@ -1177,6 +1214,12 @@ void ClipperOffset::ExecuteInternal(double delta)
 	}
 
 	if (!solution->size()) return;
+
+	if (!InCoordRange(GetBounds(*solution), error_code_))
+	{
+		solution->clear();
+		return;
+	}
 
 	//clean up self-intersections ...
 	Clipper64 c;
