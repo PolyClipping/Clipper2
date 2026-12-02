@@ -445,3 +445,28 @@ TEST(Clipper2Tests, TestDifferenceKeepsCornerWhereRingsJoin)
   EXPECT_EQ(Clipper2Lib::PointInPolygon(Clipper2Lib::Point64(107, 47), solution[0]),
     Clipper2Lib::PointInPolygonResult::IsInside);
 }
+
+TEST(Clipper2Tests, TestUnionKeepsHoleAroundIsland)
+{
+  // the notch of TestUnionKeepsHoleBetweenTouchingContours is again a twisted loop, now with an island inside it,
+  // which used to stop the input from proving the notch a hole
+  Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 9035040,-1518829, 8467159,-916142, 3130000,0,
+    3351655,4512897, 2983653,4903454, -4290000,1480000, 2860000,-7470000 }),
+    Clipper2Lib::MakePath({ 4950453,1244003, 4855102,1105348, 4910564,1067208, 5005915,1205863 }) };
+  Clipper2Lib::Paths64 clip = {
+    Clipper2Lib::MakePath({ 6864912,5923282, -155381,8234882, 9645694,-2166911 }) };
+  Clipper2Lib::Paths64 solution = Clipper2Lib::Union(subject, clip, Clipper2Lib::FillRule::NonZero);
+  const auto winding = [&solution](const Clipper2Lib::Point64& pt)
+  {
+    int result = 0;
+
+    for (const Clipper2Lib::Path64& path : solution)
+      if (Clipper2Lib::PointInPolygon(pt, path) == Clipper2Lib::PointInPolygonResult::IsInside)
+        result += Clipper2Lib::IsPositive(path) ? 1 : -1;
+
+    return result;
+  };
+
+  EXPECT_EQ(winding(Clipper2Lib::Point64(4000000, 1000000)), 0);
+  EXPECT_EQ(winding(Clipper2Lib::Point64(4930000, 1150000)), 1);
+}

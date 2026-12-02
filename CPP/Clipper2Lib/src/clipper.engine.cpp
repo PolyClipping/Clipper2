@@ -1901,7 +1901,9 @@ namespace Clipper2Lib {
   // input's answer is the one the loop claims, and no point of the loop farther than near_dist from the input can
   // differ from q. The answer changes only across input edges and the ring's winding only across its own edges, so
   // each such edge entering the loop may leave beyond it, as seen from q, only a piece within near_dist of one input
-  // edge. No other ring may enter the loop.
+  // edge. No other ring may enter the loop. A path or ring wholly inside the loop and beyond near_dist of its sides
+  // is left out, its winding at q too, since the loop claims only the region around it. A PolyTree may already have
+  // nested such a ring under the rest of the ring instead of under the loop, so there it still counts.
   bool ClipperBase::IsTwistARegion(OutRec* twist) const
   {
     // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
@@ -1953,6 +1955,13 @@ namespace Clipper2Lib {
     const int64_t right = std::max({ corners[0].x, corners[1].x, corners[2].x }) + 1;
     const int64_t top = std::min({ corners[0].y, corners[1].y, corners[2].y }) - 1;
     const int64_t bottom = std::max({ corners[0].y, corners[1].y, corners[2].y }) + 1;
+    // a path or ring only partly this deep still vetoes the loop at its edge with exactly one deep end
+    const auto is_deep = [&](const Point64& pt)
+    {
+      return pt.x > left && pt.x < right && pt.y > top && pt.y < bottom && is_strictly_inside(pt) &&
+        std::all_of(corners, corners + 3, [&](const Point64& c)
+          { return PerpendicDistFromLineSqrd(pt, c, corners[(&c - corners + 1) % 3]) >= near_dist * near_dist; });
+    };
     std::vector<std::pair<Point64, Point64>> near_edges;
     int wind[2] = { 0, 0 };
 
@@ -1968,10 +1977,11 @@ namespace Clipper2Lib {
       {
         const Point64& u0 = v->pt;
         const Point64& u1 = v->next->pt;
+        const bool deep = is_deep(u0) && is_deep(u1);
 
-        if (!AddEdgeWinding(u0, u1, q, w)) return false;
+        if (!deep && !AddEdgeWinding(u0, u1, q, w)) return false;
 
-        if (std::max(u0.x, u1.x) >= left && std::min(u0.x, u1.x) <= right &&
+        if (!deep && std::max(u0.x, u1.x) >= left && std::min(u0.x, u1.x) <= right &&
           std::max(u0.y, u1.y) >= top && std::min(u0.y, u1.y) <= bottom)
         {
           const bool local = is_local(u0) && is_local(u1);
@@ -1999,10 +2009,11 @@ namespace Clipper2Lib {
         const Point64& u = op->pt;
         const Point64& v = op->next->pt;
         int& ring_wind = ring == outrec ? rest_wind : ring->is_pending ? twist_wind : other_wind;
+        const bool deep = ring != outrec && !using_polytree_ && is_deep(u) && is_deep(v);
 
-        if (!AddEdgeWinding(u, v, q, ring_wind)) return false;
+        if (!deep && !AddEdgeWinding(u, v, q, ring_wind)) return false;
 
-        if (SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
+        if (!deep && SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
           std::none_of(near_edges.begin(), near_edges.end(),
             [&](const auto& s) { return cut_is_near(u, v, s.first, s.second); }))) return false;
 
