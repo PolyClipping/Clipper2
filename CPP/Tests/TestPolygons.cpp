@@ -363,6 +363,16 @@ TEST(Clipper2Tests, TestIntersectPointIsNotFused)
   ASSERT_TRUE(Clipper2Lib::GetLineIntersectPt(pt(-383, -207), pt(194, 350), pt(193, 347), pt(-384, -206), ip));
   EXPECT_EQ(ip, Point64(-100, 66));
 }
+
+TEST(Clipper2Tests, TestIntersectSnapsToNearbyEnd)
+{
+  // the lines cross at (0.73, 0.09), which rounds to (1, 0), a unit beside the first segment's
+  // start, and that start lies within half a unit of the second segment
+  using Clipper2Lib::Point64;
+  Point64 ip;
+  ASSERT_TRUE(Clipper2Lib::GetLineIntersectPt(Point64(0, 0), Point64(8, 1), Point64(-12, 2), Point64(8, -1), ip));
+  EXPECT_EQ(ip, Point64(0, 0));
+}
 #endif
 
 TEST(Clipper2Tests, TestReusedClipperMatchesFreshClipper)
