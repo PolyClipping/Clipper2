@@ -45,11 +45,37 @@ static bool DeltaInRange(double delta, int& error_code)
 	return false;
 }
 
-// the unions that tidy an offset need its points within MAX_COORD, which a large delta or miter can carry it past
-static bool InCoordRange(const Rect64& bounds, int& error_code)
+// shifted by MAX_COORD, an in-range coordinate lies within 0..2 * MAX_COORD, and any other makes it or its distance to
+// 2 * MAX_COORD wrap and set the top bit. OR-ing them has no branch, so the compiler can vectorise this pass
+static uint64_t RangeBits(const Path64& path)
 {
-	if (bounds.left >= MIN_COORD && bounds.top >= MIN_COORD && bounds.right <= MAX_COORD && bounds.bottom <= MAX_COORD)
-		return true;
+	constexpr uint64_t span = 2 * static_cast<uint64_t>(MAX_COORD);
+	uint64_t bits = 0;
+
+	for (const Point64& pt : path)
+	{
+		const uint64_t x = static_cast<uint64_t>(pt.x) + MAX_COORD;
+		const uint64_t y = static_cast<uint64_t>(pt.y) + MAX_COORD;
+		bits |= x | (span - x) | y | (span - y);
+	}
+
+	return bits;
+}
+
+static uint64_t RangeBits(const Paths64& paths)
+{
+	uint64_t bits = 0;
+
+	for (const Path64& path : paths)
+		bits |= RangeBits(path);
+
+	return bits;
+}
+
+// the unions that tidy an offset need its points within MAX_COORD, which a large delta or miter can carry it past
+static bool InCoordRange(uint64_t range_bits, int& error_code)
+{
+	if (!(range_bits >> 63)) return true;
 
 	error_code |= range_error_i;
 	return false;
@@ -653,7 +679,9 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 		group_delta_ = deltaCallback64_(path, norms, j, k);
 		if (group.is_reversed) group_delta_ = -group_delta_;
 
-		if (!DeltaInRange(group_delta_, error_code_)) return;
+		// the error drops this group, and a zero delta takes the flat path below. Returning here instead would stop
+		// GCC inlining this function's point pushes
+		if (!DeltaInRange(group_delta_, error_code_)) group_delta_ = 0;
 	}
 
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
@@ -959,8 +987,8 @@ void ClipperOffset::DoGroupOffset(Group& group)
 
 			OffsetPolygon(group, *path_in_it);
 
-			// a callback can grow some vertices and erode others, so keep only what grew
-			if (flat && deltaCallback64_) KeepGrownRegions();
+			// a callback can grow some vertices and erode others, so keep only what grew, unless the group failed
+			if (flat && deltaCallback64_ && !error_code_) KeepGrownRegions();
 		}
 		else if (end_type == EndType::Joined) OffsetOpenJoined(group, *path_in_it);
 		else OffsetOpenPath(group, *path_in_it, end_type);
@@ -1157,7 +1185,7 @@ void ClipperOffset::InitClipper(Clipper64& c)
 
 void ClipperOffset::KeepGrownRegions()
 {
-	if (!InCoordRange(GetBounds(solution->back()), error_code_)) return;
+	if (!InCoordRange(RangeBits(solution->back()), error_code_)) return;
 
 	// growth is always wound positively, so a positive union removes the eroded regions
 	Clipper64 c;
@@ -1223,7 +1251,7 @@ void ClipperOffset::ExecuteInternal(double delta)
 
 	if (!solution->size()) return;
 
-	if (!InCoordRange(GetBounds(*solution), error_code_))
+	if (!InCoordRange(RangeBits(*solution), error_code_))
 	{
 		solution->clear();
 		return;

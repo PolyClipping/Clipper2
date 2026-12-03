@@ -1089,9 +1089,9 @@ TEST(Clipper2Tests, TestOffsetsDeltaOutOfRange)
     expect_range_error(point, EndType::Polygon, always, delta);
   }
 
-  // a delta in range with a large miter limit can still carry points past int64, or past MAX_COORD
+  // a delta in range with a large miter limit can still carry points past int64, or past MAX_COORD on either side
   for (const auto& [triangle, miter_limit] : { std::pair{ Path64{ {0, -1}, {8, 0}, {0, 1} }, 9.0 },
-    std::pair{ Path64{ {-12, 0}, {12, 0}, {0, 5} }, 6.0 } })
+    std::pair{ Path64{ {-12, 0}, {12, 0}, {0, 5} }, 6.0 }, std::pair{ Path64{ {0, -1}, {2, 0}, {0, 1} }, 3.0 } })
   {
     ClipperOffset co(miter_limit);
     co.AddPaths(Paths64{ triangle }, JoinType::Miter, EndType::Polygon);
