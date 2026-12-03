@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "clipper2/clipper.offset.h"
 #include "ClipFileLoad.h"
+#include <cfenv>
 
 using namespace Clipper2Lib;
 
@@ -1099,4 +1100,31 @@ TEST(Clipper2Tests, TestOffsetsDeltaOutOfRange)
     EXPECT_EQ(co.ErrorCode(), range_error_i);
     EXPECT_TRUE(solution.empty());
   }
+}
+
+TEST(Clipper2Tests, TestOffsetsEllipseStepsOutOfRange)
+{
+  // at half a unit of accuracy, a circle of radius 2^60 needs 3.4e9 steps
+  EXPECT_TRUE(Ellipse(Point64(0, 0), 0x1p60).empty());
+  EXPECT_TRUE(Ellipse(PointD(0, 0), std::numeric_limits<double>::infinity(), 0, 4).empty());
+
+  // an integral ellipse's points must fit its type and the coordinate range, and a tiny one must not divide by zero
+  EXPECT_TRUE(Ellipse(Point64(1023, 0), 0x1.fffffffffffffp62, 1.0, 4).empty());
+  EXPECT_TRUE(Ellipse(Point64(0, 0), 0x1p61, 1.0, 4).empty());
+  EXPECT_EQ(Ellipse(Point64(0, 0), 0x1p61 - 256, 1.0, 4).size(), 4u);
+  EXPECT_TRUE(Ellipse(Point64(0, 0), 1.0, 0x1p61, 4).empty());
+  EXPECT_TRUE(Ellipse(Point<int32_t>((std::numeric_limits<int32_t>::max)(), 0), 1.0, 1.0, 4).empty());
+  EXPECT_EQ(Ellipse(Point<int32_t>((std::numeric_limits<int32_t>::min)() + 1, 0), 1.0, 1.0, 4).size(), 4u);
+
+  std::feclearexcept(FE_ALL_EXCEPT);
+  EXPECT_EQ(Ellipse(PointD(0, 0), 0.0625).size(), 1u);
+  EXPECT_FALSE(std::fetestexcept(FE_DIVBYZERO | FE_INVALID));
+
+  // an arc tolerance as coarse as the delta leaves a point's circle to Ellipse, and the offset reports its failure
+  ClipperOffset co(2.0, 0x1p60);
+  co.AddPaths(Paths64{ { {0, 0} } }, JoinType::Round, EndType::Polygon);
+  Paths64 solution;
+  co.Execute(0x1p60, solution);
+  EXPECT_EQ(co.ErrorCode(), range_error_i);
+  EXPECT_TRUE(solution.empty());
 }

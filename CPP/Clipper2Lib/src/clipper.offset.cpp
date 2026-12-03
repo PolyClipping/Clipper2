@@ -919,6 +919,14 @@ void ClipperOffset::DoGroupOffset(Group& group)
 				if (error_code_) return;
 
 				path_out = Ellipse(pt, radius, radius, static_cast<size_t>(steps));
+
+				// Ellipse returns nothing for a circle with too many steps to build
+				if (path_out.empty())
+				{
+					error_code_ |= range_error_i;
+					return;
+				}
+
 #ifdef USINGZ
 				for (auto& p : path_out) p.z = pt.z;
 #endif
