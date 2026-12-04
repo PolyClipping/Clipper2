@@ -675,8 +675,10 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 	if (sin_a > 1.0) sin_a = 1.0;
 	else if (sin_a < -1.0) sin_a = -1.0;
 
-	if (deltaCallback64_) {
+	// a failed group is dropped, so its callback isn't asked again
+	if (deltaCallback64_ && !error_code_) {
 		group_delta_ = deltaCallback64_(path, norms, j, k);
+
 		if (group.is_reversed) group_delta_ = -group_delta_;
 
 		// the error drops this group, and a zero delta takes the flat path below. Returning here instead would stop
@@ -856,7 +858,7 @@ void ClipperOffset::OffsetOpenPath(Group& group, const Path64& path, EndType end
 	norms[0] = norms[highI];
 
 	// do the line end cap
-	if (deltaCallback64_)
+	if (deltaCallback64_ && !error_code_)
 		group_delta_ = deltaCallback64_(path, norms, highI, highI);
 
 	if (!DeltaInRange(group_delta_, error_code_)) return;
@@ -908,6 +910,9 @@ void ClipperOffset::DoGroupOffset(Group& group)
 	Paths64::const_iterator path_in_it = group.paths_in.cbegin();
 	for ( ; path_in_it != group.paths_in.cend(); ++path_in_it)
 	{
+		// a failed group is dropped, so its other paths aren't worth offsetting
+		if (error_code_) return;
+
 		if (group.IsStray(path_in_it - group.paths_in.cbegin())) continue;
 
 		Path64::size_type pathLen = path_in_it->size();

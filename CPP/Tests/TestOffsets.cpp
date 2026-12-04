@@ -1102,6 +1102,22 @@ TEST(Clipper2Tests, TestOffsetsDeltaOutOfRange)
   }
 }
 
+TEST(Clipper2Tests, TestOffsetsDeltaCallbackStopsAfterError)
+{
+  // a group is dropped once a delta fails, so neither the rest of its path, its end cap nor its other paths ask again
+  const Paths64 paths = { { {0, 0}, {1000, 0}, {1000, 1000} }, { {2000, 0} } };
+  size_t calls = 0;
+  ClipperOffset co;
+  co.AddPaths(paths, JoinType::Miter, EndType::Butt);
+  Paths64 solution;
+  co.Execute([&calls](const Path64&, const PathD&, size_t j, size_t) {
+    ++calls;
+    return j == 1 ? std::numeric_limits<double>::quiet_NaN() : 10.0; }, solution);
+  EXPECT_EQ(co.ErrorCode(), range_error_i);
+  EXPECT_TRUE(solution.empty());
+  EXPECT_EQ(calls, 2u);
+}
+
 TEST(Clipper2Tests, TestOffsetsEllipseStepsOutOfRange)
 {
   // at half a unit of accuracy, a circle of radius 2^60 needs 3.4e9 steps
