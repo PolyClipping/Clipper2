@@ -1097,7 +1097,6 @@ void ClipperOffset::SetGroupOrientations()
 	// (negating delta etc.) is much more efficient than reversing every path.
 	struct PathRef { std::pair<uint64_t, uint64_t> size; size_t group_idx; size_t path_idx; };
 	std::vector<PathRef> paths;
-	std::vector<Rect64> bounds;
 	std::vector<size_t> group_ends; // where each group's paths end in paths
 	std::vector<size_t> outer_refs(groups_.size()); // each group's largest path in paths
 	bool has_ccw = false, has_cw = false, has_holes = false;
@@ -1119,7 +1118,6 @@ void ClipperOffset::SetGroupOrientations()
 			if (j == g.outer_idx) outer_refs[i] = paths.size();
 
 			paths.push_back({ g.areas[j].twice_magnitude, i, j });
-			bounds.push_back(GetBounds(g.paths_in[j]));
 		}
 
 		group_ends.push_back(paths.size());
@@ -1129,6 +1127,13 @@ void ClipperOffset::SetGroupOrientations()
 	const bool is_mixed = has_ccw && has_cw;
 
 	if (!is_mixed && !has_holes) return;
+
+	// only nesting needs the paths' bounds
+	std::vector<Rect64> bounds;
+	bounds.reserve(paths.size());
+
+	for (const PathRef& p : paths)
+		bounds.push_back(GetBounds(groups_[p.group_idx].paths_in[p.path_idx]));
 
 	// A group wound against another holds that group's holes when its largest path lies inside one
 	// of that group's outers, and the innermost enclosing path decides, so a group inside another
