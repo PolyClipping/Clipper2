@@ -47,6 +47,7 @@ private:
 		int outer_sign = 0; // sign of the largest closed path's area, 0 if none
 		std::vector<bool> is_stray; // holes no outer encloses, empty if there are none
 		bool is_reversed = false;
+		bool out_of_range = false; // the input reached beyond the coordinate range, and paths_in holds it saturated
 		JoinType join_type;
 		EndType end_type;
 		Group(const Paths64& _paths, JoinType _join_type, EndType _end_type);
@@ -141,10 +142,10 @@ public:
 	void NonNegativeInput(bool non_negative_input) { non_negative_input_ = non_negative_input; }
 
 	// Enable to clamp what would otherwise fail with range_error_i. A delta whose magnitude reaches MAX_COORD, from
-	// Execute or the delta callback, keeps its sign at the largest magnitude below MAX_COORD. Output coordinates beyond
-	// MIN_COORD or MAX_COORD saturate to that limit, which can cut across the region where an edge left the range. Arc
-	// steps are capped at a rate of 2^20 per full circle, so arcs can be coarser than ArcTolerance asks. A NaN delta
-	// can't be clamped and still fails.
+	// Execute or the delta callback, keeps its sign at the largest magnitude below MAX_COORD. Input and output
+	// coordinates beyond MIN_COORD or MAX_COORD saturate to that limit, which can cut across the region where an edge
+	// left the range. Arc steps are capped at a rate of 2^20 per full circle, so arcs can be coarser than ArcTolerance
+	// asks. A NaN delta can't be clamped and still fails.
 	bool ClampToRange() const { return clamp_to_range_; }
 	void ClampToRange(bool clamp_to_range) { clamp_to_range_ = clamp_to_range; }
 

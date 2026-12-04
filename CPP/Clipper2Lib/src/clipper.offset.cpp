@@ -90,6 +90,18 @@ static uint64_t RangeBits(const Paths64& paths)
 	return bits;
 }
 
+static void SaturateToCoordRange(Paths64& paths)
+{
+	for (Path64& path : paths)
+	{
+		for (Point64& pt : path)
+		{
+			pt.x = std::clamp(pt.x, MIN_COORD, MAX_COORD);
+			pt.y = std::clamp(pt.y, MIN_COORD, MAX_COORD);
+		}
+	}
+}
+
 // adds a * b, or subtracts it, to the 128-bit two's complement value hi:lo, wrapping around
 static void AddProduct(uint64_t& hi, uint64_t& lo, int64_t a, int64_t b, bool subtract)
 {
@@ -437,6 +449,12 @@ private:
 ClipperOffset::Group::Group(const Paths64& _paths, JoinType _join_type, EndType _end_type):
 	paths_in(_paths), join_type(_join_type), end_type(_end_type)
 {
+	// the offset's integer arithmetic can overflow beyond the coordinate range, so such input is saturated before
+	// any geometry reads it, and Execute fails unless ClampToRange accepts it
+	out_of_range = RangeBits(paths_in) >> 63;
+
+	if (out_of_range) SaturateToCoordRange(paths_in);
+
 	bool is_joined =
 		(end_type == EndType::Polygon) ||
 		(end_type == EndType::Joined);
@@ -549,15 +567,7 @@ bool ClipperOffset::FitToCoordRange(Paths64& paths)
 		return false;
 	}
 
-	for (Path64& path : paths)
-	{
-		for (Point64& pt : path)
-		{
-			pt.x = std::clamp(pt.x, MIN_COORD, MAX_COORD);
-			pt.y = std::clamp(pt.y, MIN_COORD, MAX_COORD);
-		}
-	}
-
+	SaturateToCoordRange(paths);
 	return true;
 }
 
@@ -1289,6 +1299,13 @@ void ClipperOffset::ExecuteInternal(double delta)
 
 	if (!CheckDelta(delta) || groups_.size() == 0) return;
 
+	if (!clamp_to_range_ &&
+		std::any_of(groups_.cbegin(), groups_.cend(), [](const Group& g) { return g.out_of_range; }))
+	{
+		error_code_ |= range_error_i;
+		return;
+	}
+
 	solution->reserve(CalcSolutionCapacity());
 	SetGroupOrientations();
 
@@ -1335,7 +1352,8 @@ void ClipperOffset::ExecuteInternal(double delta)
 
 	if (!solution->size()) return;
 
-	if (!FitToCoordRange(*solution))
+	// an insignificant offset only copied the input, which its group already checked
+	if (std::abs(delta) >= 0.5 && !FitToCoordRange(*solution))
 	{
 		solution->clear();
 		return;

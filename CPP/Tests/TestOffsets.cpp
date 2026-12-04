@@ -1203,10 +1203,6 @@ TEST(Clipper2Tests, TestOffsetsClampToRange)
     EXPECT_EQ(error, 0);
   }
 
-  // a centre beyond MAX_COORD saturates every point to its corner without overflowing, which leaves no area
-  EXPECT_TRUE(offset(Paths64{ { Point64(INT64_MAX - 8, INT64_MAX - 8) } }, JoinType::Round, 16, error).empty());
-  EXPECT_EQ(error, 0);
-
   // a point's circle saturates too, and Ellipse's own step count for a coarse arc tolerance takes the same cap
   EXPECT_EQ(GetBounds(offset(Paths64{ { {1000, 0} } }, JoinType::Round, 0x1p62, error)).right, MAX_COORD);
   EXPECT_EQ(error, 0);
@@ -1215,6 +1211,36 @@ TEST(Clipper2Tests, TestOffsetsClampToRange)
   ASSERT_EQ(circle.size(), 1u);
   EXPECT_LE(circle[0].size(), 1u << 20);
   EXPECT_NEAR(Area(circle) / (PI * 0x1p120), 1.0, 1e-9);
+}
+
+TEST(Clipper2Tests, TestOffsetsInputOutOfRange)
+{
+  // clamping saturates input beyond MAX_COORD to the limit, so this is the result to expect from it
+  ClipperOffset at_limit;
+  at_limit.ClampToRange(true);
+  at_limit.AddPaths(Paths64{ { Point64(MAX_COORD, int64_t(0)) } }, JoinType::Round, EndType::Polygon);
+  Paths64 expected;
+  at_limit.Execute(16, expected);
+  ASSERT_FALSE(expected.empty());
+
+  ClipperOffset co;
+  co.AddPaths(Paths64{ { Point64(MAX_COORD + 1000, int64_t(0)) } }, JoinType::Round, EndType::Polygon);
+  Paths64 solution;
+
+  // input beyond MAX_COORD fails, even a point that a negative delta leaves out
+  co.Execute(-16, solution);
+  EXPECT_TRUE(solution.empty());
+  EXPECT_EQ(co.ErrorCode(), range_error_i);
+
+  // Execute decides, so clamping set after AddPaths applies, and clearing it fails again
+  co.ClampToRange(true);
+  co.Execute(16, solution);
+  EXPECT_EQ(solution, expected);
+  EXPECT_EQ(co.ErrorCode(), 0);
+  co.ClampToRange(false);
+  co.Execute(16, solution);
+  EXPECT_TRUE(solution.empty());
+  EXPECT_EQ(co.ErrorCode(), range_error_i);
 }
 
 TEST(Clipper2Tests, TestOffsetsEllipseStepsOutOfRange)
