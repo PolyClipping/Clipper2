@@ -36,13 +36,31 @@ const double arc_const = 0.002; // <-- 1/500
 // Miscellaneous methods
 //------------------------------------------------------------------------------
 
-// a delta past MAX_COORD, infinite or NaN can put offset points beyond what Point64 holds
-static bool DeltaInRange(double delta, int& error_code)
-{
-	if (std::fabs(delta) < max_coord) return true;
+// the largest double below max_coord, and so the largest delta magnitude, which a clamped delta takes
+constexpr double max_delta = 0x1.fffffffffffffp60;
 
-	error_code |= range_error_i;
-	return false;
+// clamping caps a full circle's arc steps here, which still builds an arc of any delta and fits an int
+constexpr double clamped_steps_per_360 = 0x1p20;
+
+// a coordinate clamped here converts to int64 safely, to be saturated to the coordinate range as an integer later
+static double ClampCoord(double v)
+{
+	return std::clamp(v, min_coord, max_coord);
+}
+
+// adds an offset to a centre as Ellipse does, but keeps a large centre's precision and saturates the sum to the
+// coordinate range without overflowing
+static int64_t SaturatedSum(int64_t centre, double offset)
+{
+	constexpr int64_t exact_limit = int64_t(1) << 53;
+
+	// a double holds such a centre exactly, so this is Ellipse's own sum
+	if (centre >= -exact_limit && centre <= exact_limit)
+		return std::clamp(static_cast<int64_t>(std::round(ClampCoord(centre + offset))), MIN_COORD, MAX_COORD);
+
+	// a double would drop this centre's low bits, so the origin's rounded offset is translated in int64 instead
+	const int64_t d = static_cast<int64_t>(std::round(offset));
+	return std::clamp(centre, MIN_COORD - d, MAX_COORD - d) + d;
 }
 
 // shifted by MAX_COORD, an in-range coordinate lies within 0..2 * MAX_COORD, and any other makes it or its distance to
@@ -70,15 +88,6 @@ static uint64_t RangeBits(const Paths64& paths)
 		bits |= RangeBits(path);
 
 	return bits;
-}
-
-// the unions that tidy an offset need its points within MAX_COORD, which a large delta or miter can carry it past
-static bool InCoordRange(uint64_t range_bits, int& error_code)
-{
-	if (!(range_bits >> 63)) return true;
-
-	error_code |= range_error_i;
-	return false;
 }
 
 // adds a * b, or subtracts it, to the 128-bit two's complement value hi:lo, wrapping around
@@ -512,6 +521,46 @@ void ClipperOffset::BuildNormals(const Path64& path)
     norms.emplace_back(GetUnitNormal(*path_stop_iter, *(path.cbegin())));
 }
 
+// a delta past MAX_COORD, infinite or NaN can put offset points beyond what Point64 holds. Clamping keeps its sign at
+// the largest valid magnitude, but a NaN has no magnitude to clamp, so it fails either way
+bool ClipperOffset::CheckDelta(double& delta)
+{
+	if (std::fabs(delta) < max_coord) return true;
+
+	if (clamp_to_range_ && !std::isnan(delta))
+	{
+		delta = std::copysign(max_delta, delta);
+		return true;
+	}
+
+	error_code_ |= range_error_i;
+	return false;
+}
+
+// the unions that tidy an offset need its points within MAX_COORD, which a large delta or miter can carry them past.
+// Clamping saturates each coordinate beyond it instead, which only this rare path pays for
+bool ClipperOffset::FitToCoordRange(Paths64& paths)
+{
+	if (!(RangeBits(paths) >> 63)) return true;
+
+	if (!clamp_to_range_)
+	{
+		error_code_ |= range_error_i;
+		return false;
+	}
+
+	for (Path64& path : paths)
+	{
+		for (Point64& pt : path)
+		{
+			pt.x = std::clamp(pt.x, MIN_COORD, MAX_COORD);
+			pt.y = std::clamp(pt.y, MIN_COORD, MAX_COORD);
+		}
+	}
+
+	return true;
+}
+
 void ClipperOffset::SetArcSteps(double delta)
 {
 	// calculate the number of steps required to approximate a circle
@@ -524,6 +573,9 @@ void ClipperOffset::SetArcSteps(double delta)
 		std::min(abs_delta, arc_tolerance_) : abs_delta * arc_const;
 
 	double steps_per_360 = std::min(PI / std::acos(1 - arcTol / abs_delta), abs_delta * PI);
+
+	if (clamp_to_range_ && steps_per_360 > clamped_steps_per_360) steps_per_360 = clamped_steps_per_360;
+
 	step_sin_ = std::sin(2 * PI / steps_per_360);
 	step_cos_ = std::cos(2 * PI / steps_per_360);
 	if (delta < 0.0) step_sin_ = -step_sin_;
@@ -603,14 +655,20 @@ void ClipperOffset::DoSquare(const Path64& path, size_t j, size_t k)
 void ClipperOffset::DoMiter(const Path64& path, size_t j, size_t k, double cos_a)
 {
 	double q = group_delta_ / (cos_a + 1);
-	const double x = path[j].x + (norms[k].x + norms[j].x) * q;
-	const double y = path[j].y + (norms[k].y + norms[j].y) * q;
+	double x = path[j].x + (norms[k].x + norms[j].x) * q;
+	double y = path[j].y + (norms[k].y + norms[j].y) * q;
 
 	// a large miter limit can carry a sharp join's point past what Point64 holds, even with delta in range
 	if (!(std::fabs(x) < 0x1p63 && std::fabs(y) < 0x1p63))
 	{
-		error_code_ |= range_error_i;
-		return;
+		if (!clamp_to_range_)
+		{
+			error_code_ |= range_error_i;
+			return;
+		}
+
+		x = ClampCoord(x);
+		y = ClampCoord(y);
 	}
 
 #ifdef USINGZ
@@ -683,7 +741,7 @@ void ClipperOffset::OffsetPoint(Group& group, const Path64& path, size_t j, size
 
 		// the error drops this group, and a zero delta takes the flat path below. Returning here instead would stop
 		// GCC inlining this function's point pushes
-		if (!DeltaInRange(group_delta_, error_code_)) group_delta_ = 0;
+		if (!CheckDelta(group_delta_)) group_delta_ = 0;
 	}
 
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
@@ -827,7 +885,7 @@ void ClipperOffset::OffsetOpenPath(Group& group, const Path64& path, EndType end
 	// do the line start cap
 	if (deltaCallback64_) group_delta_ = deltaCallback64_(path, norms, 0, 0);
 
-	if (!DeltaInRange(group_delta_, error_code_)) return;
+	if (!CheckDelta(group_delta_)) return;
 
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
         path_out.emplace_back(path[0]);
@@ -861,7 +919,7 @@ void ClipperOffset::OffsetOpenPath(Group& group, const Path64& path, EndType end
 	if (deltaCallback64_ && !error_code_)
 		group_delta_ = deltaCallback64_(path, norms, highI, highI);
 
-	if (!DeltaInRange(group_delta_, error_code_)) return;
+	if (!CheckDelta(group_delta_)) return;
 
 	if (std::fabs(group_delta_) <= floating_point_tolerance)
         path_out.emplace_back(path[highI]);
@@ -926,11 +984,12 @@ void ClipperOffset::DoGroupOffset(Group& group)
 			if (deltaCallback64_)
 			{
 				point_delta = deltaCallback64_(*path_in_it, norms, 0, 0);
+
+				if (!CheckDelta(point_delta)) return;
+
 				group_delta_ = (group.is_reversed) ? -point_delta : point_delta;
 				abs_delta = std::fabs(group_delta_);
 			}
-
-			if (!DeltaInRange(point_delta, error_code_)) return;
 
 			// a point can only grow, so the caller's delta decides and not the group's orientation
 			if (point_delta < 1) continue;
@@ -945,7 +1004,11 @@ void ClipperOffset::DoGroupOffset(Group& group)
 				double radius = abs_delta;
 
 				// a point's circle is held to the limit DoRound sets for an arc
-				const double steps = std::ceil(steps_per_rad_ * 2 * PI); //#617
+				double steps = std::ceil(steps_per_rad_ * 2 * PI); //#617
+
+				// clamping caps the circle, and Ellipse's own count for 2 steps or fewer, as it does an arc
+				if (clamp_to_range_)
+					steps = (std::min)(steps > 2 ? steps : PI * std::sqrt(radius), clamped_steps_per_360);
 
 				if (!(steps <= INT_MAX)) error_code_ |= range_error_i;
 
@@ -953,11 +1016,19 @@ void ClipperOffset::DoGroupOffset(Group& group)
 
 				path_out = Ellipse(pt, radius, radius, static_cast<size_t>(steps));
 
-				// Ellipse returns nothing for a circle with too many steps to build
+				// Ellipse returns nothing for a circle with too many steps to build, or one reaching past MAX_COORD
 				if (path_out.empty())
 				{
-					error_code_ |= range_error_i;
-					return;
+					if (!clamp_to_range_)
+					{
+						error_code_ |= range_error_i;
+						return;
+					}
+
+					// each coordinate rounds as Ellipse's would for a centre within 2^53, and beyond it the origin's
+					// rounded circle is translated in int64, so a centre near MAX_COORD keeps its precision
+					for (const PointD& p : Ellipse(PointD(0, 0), radius, radius, static_cast<size_t>(steps)))
+						path_out.emplace_back(SaturatedSum(pt.x, p.x), SaturatedSum(pt.y, p.y));
 				}
 
 #ifdef USINGZ
@@ -1190,13 +1261,16 @@ void ClipperOffset::InitClipper(Clipper64& c)
 
 void ClipperOffset::KeepGrownRegions()
 {
-	if (!InCoordRange(RangeBits(solution->back()), error_code_)) return;
+	Paths64 subject;
+	subject.push_back(std::move(solution->back()));
+	solution->pop_back();
+
+	if (!FitToCoordRange(subject)) return;
 
 	// growth is always wound positively, so a positive union removes the eroded regions
 	Clipper64 c;
 	InitClipper(c);
-	c.AddSubject(Paths64{ std::move(solution->back()) });
-	solution->pop_back();
+	c.AddSubject(subject);
 	Paths64 grown;
 	c.Execute(ClipType::Union, FillRule::Positive, grown);
 
@@ -1208,7 +1282,7 @@ void ClipperOffset::ExecuteInternal(double delta)
 {
 	error_code_ = 0;
 
-	if (!DeltaInRange(delta, error_code_) || groups_.size() == 0) return;
+	if (!CheckDelta(delta) || groups_.size() == 0) return;
 
 	solution->reserve(CalcSolutionCapacity());
 	SetGroupOrientations();
@@ -1256,7 +1330,7 @@ void ClipperOffset::ExecuteInternal(double delta)
 
 	if (!solution->size()) return;
 
-	if (!InCoordRange(RangeBits(*solution), error_code_))
+	if (!FitToCoordRange(*solution))
 	{
 		solution->clear();
 		return;

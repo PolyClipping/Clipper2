@@ -2,6 +2,7 @@
 #include "clipper2/clipper.offset.h"
 #include "ClipFileLoad.h"
 #include <cfenv>
+#include <tuple>
 
 using namespace Clipper2Lib;
 
@@ -1116,6 +1117,104 @@ TEST(Clipper2Tests, TestOffsetsDeltaCallbackStopsAfterError)
   EXPECT_EQ(co.ErrorCode(), range_error_i);
   EXPECT_TRUE(solution.empty());
   EXPECT_EQ(calls, 2u);
+}
+
+TEST(Clipper2Tests, TestOffsetsClampToRange)
+{
+  const Paths64 square = { { {0, 0}, {1000, 0}, {1000, 1000}, {0, 1000} } };
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const int64_t max_delta = MAX_COORD - 255; // the largest double below 2^61
+
+  auto offset = [](const Paths64& paths, JoinType jt, double delta, int& error, double miter_limit = 2.0,
+    double arc_tolerance = 0.0, const DeltaCallback64& cb = nullptr) {
+    ClipperOffset co(miter_limit, arc_tolerance);
+    EXPECT_FALSE(co.ClampToRange());
+    co.ClampToRange(true);
+    co.AddPaths(paths, jt, EndType::Polygon);
+    Paths64 solution;
+
+    if (cb) co.Execute(cb, solution);
+    else co.Execute(delta, solution);
+
+    error = co.ErrorCode();
+    return solution;
+  };
+  int error = 0;
+
+  // so tight an arc tolerance on so large a delta takes 2^20 steps per circle, not more than an int holds
+  for (const Paths64& paths : { square, Paths64{ { {0, 0} } } })
+  {
+    const Paths64 solution = offset(paths, JoinType::Round, 0x1p33, error, 2.0, 0x1p-26);
+    const double expected = std::fabs(Area(paths)) + 4 * 1000 * 0x1p33 * (paths[0].size() > 1) + PI * 0x1p66;
+    EXPECT_EQ(error, 0);
+    ASSERT_EQ(solution.size(), 1u);
+    EXPECT_LE(solution[0].size(), (1u << 20) + 8);
+    EXPECT_NEAR(Area(solution) / expected, 1.0, 1e-9);
+  }
+
+  // a delta from MAX_COORD up keeps its sign at the largest valid magnitude, and the points past MAX_COORD saturate
+  for (double delta : { 0x1p62, inf })
+  {
+    const DeltaCallback64 cb = [delta](const Path64&, const PathD&, size_t, size_t) { return delta; };
+    EXPECT_EQ(GetBounds(offset(square, JoinType::Miter, delta, error)), Rect64(-max_delta, -max_delta, MAX_COORD,
+      MAX_COORD));
+    EXPECT_EQ(error, 0);
+    EXPECT_EQ(GetBounds(offset(square, JoinType::Miter, 0, error, 2.0, 0.0, cb)), Rect64(-max_delta, -max_delta,
+      MAX_COORD, MAX_COORD));
+    EXPECT_EQ(error, 0);
+    EXPECT_TRUE(offset(square, JoinType::Miter, -delta, error).empty());
+    EXPECT_EQ(error, 0);
+  }
+
+  // a flat path grown by a callback keeps only what grew, and what grew past MAX_COORD saturates first
+  const Paths64 line = { { Point64(MAX_COORD - 1536, int64_t(0)), Point64(MAX_COORD - 512, int64_t(0)) } };
+  const DeltaCallback64 grow = [](const Path64&, const PathD&, size_t, size_t) { return 1024.0; };
+  const Paths64 grown = offset(line, JoinType::Round, 0, error, 2.0, 0.0, grow);
+  EXPECT_EQ(error, 0);
+  ASSERT_FALSE(grown.empty());
+  EXPECT_EQ(GetBounds(grown).right, MAX_COORD);
+
+  // a NaN delta has no magnitude to clamp
+  EXPECT_TRUE(offset(square, JoinType::Miter, nan, error).empty());
+  EXPECT_EQ(error, range_error_i);
+
+  // miters past int64 and past MAX_COORD saturate on whichever side they leave
+  for (const auto& [triangle, miter_limit, left] : { std::tuple{ Path64{ {0, -1}, {8, 0}, {0, 1} }, 9.0, false },
+    std::tuple{ Path64{ {-12, 0}, {12, 0}, {0, 5} }, 6.0, true },
+    std::tuple{ Path64{ {0, -1}, {2, 0}, {0, 1} }, 3.0, false } })
+  {
+    const Rect64 bounds = GetBounds(offset(Paths64{ triangle }, JoinType::Miter, 0x1p60, error, miter_limit));
+    EXPECT_EQ(error, 0);
+    EXPECT_EQ(bounds.right, MAX_COORD);
+    EXPECT_EQ(bounds.left == MIN_COORD, left);
+  }
+
+  // a circle that fits beside MAX_COORD keeps its shape, though its centre doesn't fit a double
+  const Paths64 at_origin = offset(Paths64{ { {0, 0} } }, JoinType::Round, 16, error);
+  EXPECT_EQ(offset(Paths64{ { Point64(MAX_COORD - 32, int64_t(0)) } }, JoinType::Round, 16, error),
+    TranslatePaths<int64_t>(at_origin, MAX_COORD - 32, 0));
+  EXPECT_EQ(error, 0);
+
+  // a coordinate that needn't saturate is Ellipse's, so -100 + 10.5 and -100 + the next double both round to -90
+  for (double radius : { 10.5, std::nextafter(10.5, 11.0) })
+  {
+    const Paths64 top = offset(Paths64{ { Point64(int64_t(-100), MAX_COORD) } }, JoinType::Round, radius, error);
+    EXPECT_EQ(GetBounds(top).right, -90);
+    EXPECT_EQ(error, 0);
+  }
+
+  // a centre beyond MAX_COORD saturates every point to its corner without overflowing, which leaves no area
+  EXPECT_TRUE(offset(Paths64{ { Point64(INT64_MAX - 8, INT64_MAX - 8) } }, JoinType::Round, 16, error).empty());
+  EXPECT_EQ(error, 0);
+
+  // a point's circle saturates too, and Ellipse's own step count for a coarse arc tolerance takes the same cap
+  EXPECT_EQ(GetBounds(offset(Paths64{ { {1000, 0} } }, JoinType::Round, 0x1p62, error)).right, MAX_COORD);
+  EXPECT_EQ(error, 0);
+  const Paths64 circle = offset(Paths64{ { {0, 0} } }, JoinType::Round, 0x1p60, error, 2.0, 0x1p60);
+  EXPECT_EQ(error, 0);
+  ASSERT_EQ(circle.size(), 1u);
+  EXPECT_LE(circle[0].size(), 1u << 20);
+  EXPECT_NEAR(Area(circle) / (PI * 0x1p120), 1.0, 1e-9);
 }
 
 TEST(Clipper2Tests, TestOffsetsEllipseStepsOutOfRange)

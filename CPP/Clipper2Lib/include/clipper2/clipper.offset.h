@@ -72,6 +72,7 @@ private:
 	bool preserve_collinear_ = false;
 	bool reverse_solution_ = false;
 	bool non_negative_input_ = false;
+	bool clamp_to_range_ = false;
 	bool concave_crossings_ = false;
 
 #ifdef USINGZ
@@ -88,6 +89,8 @@ private:
 	void DoRound(const Path64& path, size_t j, size_t k, double angle);
 	void BuildNormals(const Path64& path);
 	void SetArcSteps(double delta);
+	bool CheckDelta(double& delta);
+	bool FitToCoordRange(Paths64& paths);
 	void OffsetPolygon(Group& group, const Path64& path);
 	void OffsetPolygonCrossings(Group& group, const Path64& path);
 	void OffsetOpenJoined(Group& group, const Path64& path);
@@ -136,6 +139,14 @@ public:
 	// open or close. Under USINGZ, output z values and z callback invocations may differ.
 	bool NonNegativeInput() const { return non_negative_input_; }
 	void NonNegativeInput(bool non_negative_input) { non_negative_input_ = non_negative_input; }
+
+	// Enable to clamp what would otherwise fail with range_error_i. A delta whose magnitude reaches MAX_COORD, from
+	// Execute or the delta callback, keeps its sign at the largest magnitude below MAX_COORD. Output coordinates beyond
+	// MIN_COORD or MAX_COORD saturate to that limit, which can cut across the region where an edge left the range. Arc
+	// steps are capped at a rate of 2^20 per full circle, so arcs can be coarser than ArcTolerance asks. A NaN delta
+	// can't be clamped and still fails.
+	bool ClampToRange() const { return clamp_to_range_; }
+	void ClampToRange(bool clamp_to_range) { clamp_to_range_ = clamp_to_range; }
 
 #ifdef USINGZ
 	void SetZCallback(ZCallback64 cb) { zCallback64_ = cb; }
