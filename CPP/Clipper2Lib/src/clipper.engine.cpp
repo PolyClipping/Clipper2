@@ -3499,6 +3499,8 @@ namespace Clipper2Lib {
     }
     else if (e.curr_x != prev->curr_x) return;
     if (!IsCollinear(e.top, pt, prev->top)) return;
+    // pt is exact at e's own vertex, where a rounded x match can hide a gap between the edges
+    if (pt == e.bot && !IsCollinear(prev->bot, pt, prev->top)) return;
 
     // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
     if (e.outrec != prev->outrec && IsFront(*prev)) AddOutPt(e, pt);
@@ -3530,6 +3532,8 @@ namespace Clipper2Lib {
     }
     else if (e.curr_x != next->curr_x) return;
     if (!IsCollinear(e.top, pt, next->top)) return;
+    // pt is exact at e's own vertex, where a rounded x match can hide a gap between the edges
+    if (pt == e.bot && !IsCollinear(next->bot, pt, next->top)) return;
 
     // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
     if (e.outrec != next->outrec && IsFront(e)) AddOutPt(e, pt);

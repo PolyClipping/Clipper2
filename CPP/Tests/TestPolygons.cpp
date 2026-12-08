@@ -499,3 +499,12 @@ TEST(Clipper2Tests, TestUnionKeepsThinLobe)
 
   EXPECT_EQ(winding, 1);
 }
+
+TEST(Clipper2Tests, TestSelfClipKeepsConvergingEdges) // PolyClipping/Clipper2#22
+{
+  // the edges from 1,4 and 1,2 meet at 0,0 and lie half a unit apart at y = 2, where rounding gave them one x
+  const Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 0,0, 1,4, 1,2 }) };
+
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(subject, subject, Clipper2Lib::FillRule::NonZero)), 1);
+  EXPECT_TRUE(Clipper2Lib::Xor(subject, subject, Clipper2Lib::FillRule::NonZero).empty());
+}
