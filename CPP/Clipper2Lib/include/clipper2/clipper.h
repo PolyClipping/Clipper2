@@ -657,7 +657,7 @@ namespace Clipper2Lib {
       {
         // an integral point must fit T, and as for any Path64, lie within the coordinate range
         constexpr double lo = (std::max)(-0x1p61, (std::numeric_limits<T>::lowest)() - 1.0);
-        constexpr double hi = (std::min)(0x1p61, (std::numeric_limits<T>::max)() + 1.0);
+        constexpr double hi = (std::min)(0x1p61, static_cast<double>((std::numeric_limits<T>::max)()) + 1.0);
         const double rx = std::round(x), ry = std::round(y);
 
         if (!(rx > lo && rx < hi && ry > lo && ry < hi)) return false;
