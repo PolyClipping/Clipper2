@@ -805,7 +805,10 @@ namespace Clipper2Lib {
         {return a + path.size(); });
     if (total_vertex_count == 0) return;
 
+    // own the vertices first, since growing the minima list can throw
+    vertexLists.emplace_back(nullptr);
     Vertex* allVertices = new Vertex[total_vertex_count], * v = allVertices;
+    vertexLists.back() = allVertices;
     for (const Path64& path : paths)
     {
       //for each path create a circular double linked list of vertices
@@ -896,8 +899,6 @@ namespace Clipper2Lib {
         else prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
       }
     } // end processing current path
-
-    vertexLists.emplace_back(allVertices);
   }
 
   //------------------------------------------------------------------------------

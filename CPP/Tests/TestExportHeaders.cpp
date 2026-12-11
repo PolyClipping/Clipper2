@@ -230,3 +230,40 @@ TEST(Clipper2Tests, ExportHeaderInflateReverseSolution)
   delete[] c_square;
   delete[] c_squareD;
 }
+
+TEST(Clipper2Tests, ExportHeaderReportsErrors)
+{
+  const uint8_t ct = static_cast<uint8_t>(ClipType::Union), fr = static_cast<uint8_t>(FillRule::NonZero);
+  const CRectD rect{ 0, 0, 20, 20 }, far_rect{ -1e19, 0, 20, 20 };
+  CPathsD c_square = CreateCPathsDFromPathsD({ MakePathD({ 0,0, 10,0, 10,10, 0,10 }) });
+  CPathsD sol = nullptr, sol_open = nullptr;
+
+  EXPECT_EQ(RectClipD(far_rect, c_square, 0), nullptr);
+  EXPECT_EQ(RectClipLinesD(far_rect, c_square, 0), nullptr);
+
+  for (double bad : { 1e19, std::nan("") })
+  {
+    CPathsD c_bad = CreateCPathsDFromPathsD({ MakePathD({ 0.0,0.0, 10.0,0.0, bad,10.0, 0.0,10.0 }) });
+    EXPECT_EQ(BooleanOpD(ct, fr, c_square, nullptr, c_bad, sol, sol_open, 0), -2);
+    EXPECT_EQ(BooleanOp_PolyTreeD(ct, fr, c_square, nullptr, c_bad, sol, sol_open, 0), -2);
+    EXPECT_EQ(RectClipD(rect, c_bad, 0), nullptr);
+    EXPECT_EQ(RectClipLinesD(rect, c_bad, 0), nullptr);
+    EXPECT_EQ(InflatePathsD(c_bad, 1, 0, 0, 0), nullptr);
+    // a CPathsD array holds its first path two values in
+    EXPECT_EQ(InflatePathD(c_bad + 2, 1, 0, 0, 0), nullptr);
+    DisposeArrayD(c_bad);
+  }
+
+#if GTEST_HAS_EXCEPTIONS
+  // a vertex count no vector can hold
+  int64_t c_path[2] = { INT64_MAX, 0 };
+  EXPECT_EQ(InflatePath64(c_path, 1, 0, 0), nullptr);
+
+  int ec = 0;
+  EXPECT_THROW(ScalePath<int64_t>(MakePathD({ 1e19, 0.0 }), 1.0, ec), Clipper2Exception);
+  // a negative scale swaps the extremes
+  EXPECT_THROW(ScalePaths<int64_t>(PathsD{ MakePathD({ -3e18, 0.0, 0.0, 1.0 }) }, -1.0, ec), Clipper2Exception);
+#endif
+
+  DisposeArrayD(c_square);
+}

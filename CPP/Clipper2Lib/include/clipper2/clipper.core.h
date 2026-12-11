@@ -557,6 +557,16 @@ namespace Clipper2Lib
       if (scale_y == 0) scale_y = 1.0;
     }
 
+    if constexpr (std::is_integral_v<T1>)
+      // negated so that NaN fails too
+      for (const Point<T2>& pt : path)
+        if (!(std::fabs(pt.x * scale_x) <= max_coord && std::fabs(pt.y * scale_y) <= max_coord))
+        {
+          error_code |= range_error_i;
+          DoError(range_error_i);
+          return result; // empty path
+        }
+
     result.reserve(path.size());
 #ifdef USINGZ
     std::transform(path.begin(), path.end(), back_inserter(result),
@@ -582,25 +592,14 @@ namespace Clipper2Lib
     double scale_x, double scale_y, int& error_code)
   {
     Paths<T1> result;
+    result.reserve(paths.size());
 
-    if constexpr (std::is_integral_v<T1>)
+    for (const Path<T2>& path : paths)
     {
-      RectD r = GetBounds<double, T2>(paths);
-      if ((r.left * scale_x) < min_coord ||
-        (r.right * scale_x) > max_coord ||
-        (r.top * scale_y) < min_coord ||
-        (r.bottom * scale_y) > max_coord)
-      {
-        error_code |= range_error_i;
-        DoError(range_error_i);
-        return result; // empty path
-      }
+      result.emplace_back(ScalePath<T1, T2>(path, scale_x, scale_y, error_code));
+      if (result.back().size() != path.size()) return Paths<T1>(); // out of range
     }
 
-    result.reserve(paths.size());
-    std::transform(paths.begin(), paths.end(), back_inserter(result),
-      [=, &error_code](const auto& path)
-      { return ScalePath<T1, T2>(path, scale_x, scale_y, error_code); });
     return result;
   }
 

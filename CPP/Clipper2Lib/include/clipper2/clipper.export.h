@@ -96,6 +96,12 @@ functions may use different memory managers, the only safe way to release
 this memory is to use the exported DisposeArray functions.
 
 
+Errors:
+The boolean functions return 0 on success and a negative value on failure,
+where -2 means that a coordinate was out of range or an exception was caught.
+Functions returning an array return nullptr in these cases.
+
+
 (Optional) Z-Values:
 Structures will only contain user-defined z-values when the USINGZ
 pre-processor identifier is used. The library does not assign z-values
@@ -118,6 +124,7 @@ the four vertices that define the two segments that are intersecting.
 #include "clipper2/clipper.rectclip.h"
 #include "clipper2/clipper.minkowski.h"
 #include <cstdlib>
+#include <cstring>
 
 namespace Clipper2Lib {
 
@@ -161,7 +168,9 @@ inline Rect<T> CRectToRect(const CRect<T>& rect)
 
 template <typename T1, typename T2>
 inline T1 Reinterpret(T2 value) {
-  return *reinterpret_cast<T1*>(&value);
+  T1 result;
+  std::memcpy(&result, &value, sizeof(T1));
+  return result;
 }
 
 
@@ -169,6 +178,15 @@ inline T1 Reinterpret(T2 value) {
   #define EXTERN_DLL_EXPORT extern "C" __declspec(dllexport)
 #else
   #define EXTERN_DLL_EXPORT extern "C"
+#endif
+
+// An exception must not cross the C interface, so exports return an error value instead
+#if (defined(__cpp_exceptions) && __cpp_exceptions) || (defined(__EXCEPTIONS) && __EXCEPTIONS)
+  #define EXPORT_TRY try
+  #define EXPORT_CATCH(error_value) catch (...) { return error_value; }
+#else
+  #define EXPORT_TRY
+  #define EXPORT_CATCH(error_value)
 #endif
 
 
@@ -463,6 +481,7 @@ static Path64 ConvertCPathDToPath64WithScale(const CPathD path, double scale)
     {
         double x = *v++ * scale;
         double y = *v++ * scale;
+        if (!(std::fabs(x) <= max_coord && std::fabs(y) <= max_coord)) return {}; // or NaN
 #ifdef USINGZ
         z_type z = Reinterpret<z_type>(*v++);
         result.emplace_back(x, y, z);
@@ -491,6 +510,7 @@ static Paths64 ConvertCPathsDToPaths64(const CPathsD paths, double scale)
     {
       double x = *v++ * scale;
       double y = *v++ * scale;
+      if (!(std::fabs(x) <= max_coord && std::fabs(y) <= max_coord)) return {}; // or NaN
 #ifdef USINGZ
       z_type z = Reinterpret<z_type>(*v++);
       path.emplace_back(x, y, z);
@@ -594,6 +614,7 @@ EXTERN_DLL_EXPORT int BooleanOp64(uint8_t cliptype,
   const CPaths64 subjects_open, const CPaths64 clips,
   CPaths64& solution, CPaths64& solution_open,
   bool preserve_collinear, bool reverse_solution)
+EXPORT_TRY
 {
   if (cliptype > static_cast<uint8_t>(ClipType::Xor)) return -4;
   if (fillrule > static_cast<uint8_t>(FillRule::Negative)) return -3;
@@ -619,12 +640,14 @@ EXTERN_DLL_EXPORT int BooleanOp64(uint8_t cliptype,
   solution_open = CreateCPathsFromPathsT(sol_open);
   return 0; //success !!
 }
+EXPORT_CATCH(-2)
 
 EXTERN_DLL_EXPORT int BooleanOp_PolyTree64(uint8_t cliptype,
   uint8_t fillrule, const CPaths64 subjects,
   const CPaths64 subjects_open, const CPaths64 clips,
   CPolyTree64& sol_tree, CPaths64& solution_open,
   bool preserve_collinear, bool reverse_solution)
+EXPORT_TRY
 {
   if (cliptype > static_cast<uint8_t>(ClipType::Xor)) return -4;
   if (fillrule > static_cast<uint8_t>(FillRule::Negative)) return -3;
@@ -651,12 +674,14 @@ EXTERN_DLL_EXPORT int BooleanOp_PolyTree64(uint8_t cliptype,
   solution_open = CreateCPathsFromPathsT(sol_open);
   return 0; //success !!
 }
+EXPORT_CATCH(-2)
 
 EXTERN_DLL_EXPORT int BooleanOpD(uint8_t cliptype,
   uint8_t fillrule, const CPathsD subjects,
   const CPathsD subjects_open, const CPathsD clips,
   CPathsD& solution, CPathsD& solution_open, int precision,
   bool preserve_collinear, bool reverse_solution)
+EXPORT_TRY
 {
   if (precision < -8 || precision > 8) return -5;
   if (cliptype > static_cast<uint8_t>(ClipType::Xor)) return -4;
@@ -678,18 +703,21 @@ EXTERN_DLL_EXPORT int BooleanOpD(uint8_t cliptype,
   if (sub.size() > 0) clipper.AddSubject(sub);
   if (sub_open.size() > 0) clipper.AddOpenSubject(sub_open);
   if (clp.size() > 0) clipper.AddClip(clp);
+  if (clipper.ErrorCode() & range_error_i) return -2;
   if (!clipper.Execute(ClipType(cliptype),
     FillRule(fillrule), sol, sol_open)) return -1;
   solution = CreateCPathsDFromPathsD(sol);
   solution_open = CreateCPathsDFromPathsD(sol_open);
   return 0;
 }
+EXPORT_CATCH(-2)
 
 EXTERN_DLL_EXPORT int BooleanOp_PolyTreeD(uint8_t cliptype,
   uint8_t fillrule, const CPathsD subjects,
   const CPathsD subjects_open, const CPathsD clips,
   CPolyTreeD& solution, CPathsD& solution_open, int precision,
   bool preserve_collinear, bool reverse_solution)
+EXPORT_TRY
 {
   if (precision < -8 || precision > 8) return -5;
   if (cliptype > static_cast<uint8_t>(ClipType::Xor)) return -4;
@@ -713,6 +741,7 @@ EXTERN_DLL_EXPORT int BooleanOp_PolyTreeD(uint8_t cliptype,
   if (sub.size() > 0) clipper.AddSubject(sub);
   if (sub_open.size() > 0) clipper.AddOpenSubject(sub_open);
   if (clp.size() > 0) clipper.AddClip(clp);
+  if (clipper.ErrorCode() & range_error_i) return -2;
   if (!clipper.Execute(ClipType(cliptype), FillRule(fillrule), tree, sol_open))
     return -1; // clipping bug - should never happen :)
 
@@ -720,10 +749,12 @@ EXTERN_DLL_EXPORT int BooleanOp_PolyTreeD(uint8_t cliptype,
   solution_open = CreateCPathsDFromPathsD(sol_open);
   return 0; //success !!
 }
+EXPORT_CATCH(-2)
 
 EXTERN_DLL_EXPORT CPaths64 InflatePaths64(const CPaths64 paths,
   double delta, uint8_t jointype, uint8_t endtype, double miter_limit,
   double arc_tolerance, bool reverse_solution)
+EXPORT_TRY
 {
   Paths64 pp;
   pp = ConvertCPathsToPathsT(paths);
@@ -734,11 +765,13 @@ EXTERN_DLL_EXPORT CPaths64 InflatePaths64(const CPaths64 paths,
   clip_offset.Execute(delta, result);
   return CreateCPathsFromPathsT(result);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPathsD InflatePathsD(const CPathsD paths,
   double delta, uint8_t jointype, uint8_t endtype,
   int precision, double miter_limit,
   double arc_tolerance, bool reverse_solution)
+EXPORT_TRY
 {
   if (precision < -8 || precision > 8 || !paths) return nullptr;
 
@@ -750,11 +783,13 @@ EXTERN_DLL_EXPORT CPathsD InflatePathsD(const CPathsD paths,
   clip_offset.Execute(delta * scale, result);
   return CreateCPathsDFromPaths64(result, 1 / scale);
 }
+EXPORT_CATCH(nullptr)
 
 
 EXTERN_DLL_EXPORT CPaths64 InflatePath64(const CPath64 path,
     double delta, uint8_t jointype, uint8_t endtype, double miter_limit,
     double arc_tolerance, bool reverse_solution)
+EXPORT_TRY
 {
     Path64 pp;
     pp = ConvertCPathToPathT(path);
@@ -765,11 +800,13 @@ EXTERN_DLL_EXPORT CPaths64 InflatePath64(const CPath64 path,
     clip_offset.Execute(delta, result);
     return CreateCPathsFromPathsT(result);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPathsD InflatePathD(const CPathD path,
     double delta, uint8_t jointype, uint8_t endtype,
     int precision, double miter_limit,
     double arc_tolerance, bool reverse_solution)
+EXPORT_TRY
 {
     if (precision < -8 || precision > 8 || !path) return nullptr;
 
@@ -782,8 +819,10 @@ EXTERN_DLL_EXPORT CPathsD InflatePathD(const CPathD path,
 
     return CreateCPathsDFromPaths64(result, 1 / scale);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPaths64 RectClip64(const CRect64& rect, const CPaths64 paths)
+EXPORT_TRY
 {
   if (CRectIsEmpty(rect) || !paths) return nullptr;
   Rect64 r64 = CRectToRect(rect);
@@ -792,12 +831,16 @@ EXTERN_DLL_EXPORT CPaths64 RectClip64(const CRect64& rect, const CPaths64 paths)
   Paths64 result = rc.Execute(pp);
   return CreateCPathsFromPathsT(result);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPathsD RectClipD(const CRectD& rect, const CPathsD paths, int precision)
+EXPORT_TRY
 {
   if (CRectIsEmpty(rect) || !paths) return nullptr;
   if (precision < -8 || precision > 8) return nullptr;
   const double scale = std::pow(10, precision);
+  if (!(rect.left * scale >= min_coord && rect.top * scale >= min_coord &&
+    rect.right * scale <= max_coord && rect.bottom * scale <= max_coord)) return nullptr; // or NaN
 
   RectD r = CRectToRect(rect);
   Rect64 rec = ScaleRect<int64_t, double>(r, scale);
@@ -807,9 +850,11 @@ EXTERN_DLL_EXPORT CPathsD RectClipD(const CRectD& rect, const CPathsD paths, int
 
   return CreateCPathsDFromPaths64(result, 1 / scale);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPaths64 RectClipLines64(const CRect64& rect,
   const CPaths64 paths)
+EXPORT_TRY
 {
   if (CRectIsEmpty(rect) || !paths) return nullptr;
   Rect64 r = CRectToRect(rect);
@@ -818,36 +863,45 @@ EXTERN_DLL_EXPORT CPaths64 RectClipLines64(const CRect64& rect,
   Paths64 result = rcl.Execute(pp);
   return CreateCPathsFromPathsT(result);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPathsD RectClipLinesD(const CRectD& rect,
   const CPathsD paths, int precision)
+EXPORT_TRY
 {
   if (CRectIsEmpty(rect) || !paths) return nullptr;
   if (precision < -8 || precision > 8) return nullptr;
 
   const double scale = std::pow(10, precision);
+  if (!(rect.left * scale >= min_coord && rect.top * scale >= min_coord &&
+    rect.right * scale <= max_coord && rect.bottom * scale <= max_coord)) return nullptr; // or NaN
   Rect64 r = ScaleRect<int64_t, double>(CRectToRect(rect), scale);
   class RectClipLines64 rcl(r);
   Paths64 pp = ConvertCPathsDToPaths64(paths, scale);
   Paths64 result = rcl.Execute(pp);
   return CreateCPathsDFromPaths64(result, 1 / scale);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPaths64 MinkowskiSum64(const CPath64& cpattern, const CPath64& cpath, bool is_closed)
+EXPORT_TRY
 {
   Path64 path = ConvertCPathToPathT(cpath);
   Path64 pattern = ConvertCPathToPathT(cpattern);
   Paths64 solution = MinkowskiSum(pattern, path, is_closed);
   return CreateCPathsFromPathsT(solution);
 }
+EXPORT_CATCH(nullptr)
 
 EXTERN_DLL_EXPORT CPaths64 MinkowskiDiff64(const CPath64& cpattern, const CPath64& cpath, bool is_closed)
+EXPORT_TRY
 {
   Path64 path = ConvertCPathToPathT(cpath);
   Path64 pattern = ConvertCPathToPathT(cpattern);
   Paths64 solution = MinkowskiDiff(pattern, path, is_closed);
   return CreateCPathsFromPathsT(solution);
 }
+EXPORT_CATCH(nullptr)
 
 #ifdef USINGZ
 typedef void (*DLLZCallback64)(const Point64& e1bot, const Point64& e1top, const Point64& e2bot, const Point64& e2top, Point64& pt);
