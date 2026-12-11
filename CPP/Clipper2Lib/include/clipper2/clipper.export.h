@@ -274,8 +274,19 @@ static size_t GetPolyPathArrayLen64(const PolyPath64& pp)
   size_t result = 2; // poly_length + child_count
   result += pp.Polygon().size() * EXPORT_VERTEX_DIMENSIONALITY;
   //plus nested children :)
+  auto add = [&result](const PolyPath64& node, size_t = 0, size_t = 0)
+    {
+      result += 2 + node.Polygon().size() * EXPORT_VERTEX_DIMENSIONALITY;
+      return true;
+    };
+
+  // the root's children are those CreateCPolyTree64 writes
   for (size_t i = 0; i < pp.Count(); ++i)
-    result += GetPolyPathArrayLen64(*pp[i]);
+  {
+    add(*pp[i]);
+    details::VisitDescendants(*pp[i], add);
+  }
+
   return result;
 }
 
@@ -284,8 +295,19 @@ static size_t GetPolyPathArrayLenD(const PolyPathD& pp)
   size_t result = 2; // poly_length + child_count
   result += pp.Polygon().size() * EXPORT_VERTEX_DIMENSIONALITY;
   //plus nested children :)
+  auto add = [&result](const PolyPathD& node, size_t = 0, size_t = 0)
+    {
+      result += 2 + node.Polygon().size() * EXPORT_VERTEX_DIMENSIONALITY;
+      return true;
+    };
+
+  // the root's children are those CreateCPolyTreeD writes
   for (size_t i = 0; i < pp.Count(); ++i)
-    result += GetPolyPathArrayLenD(*pp[i]);
+  {
+    add(*pp[i]);
+    details::VisitDescendants(*pp[i], add);
+  }
+
   return result;
 }
 
@@ -483,34 +505,48 @@ static Paths64 ConvertCPathsDToPaths64(const CPathsD paths, double scale)
 
 static void CreateCPolyPath64(const PolyPath64* pp, int64_t*& v)
 {
-  *v++ = static_cast<int64_t>(pp->Polygon().size());
-  *v++ = static_cast<int64_t>(pp->Count());
-  for (const Point64& pt : pp->Polygon())
-  {
-    *v++ = pt.x;
-    *v++ = pt.y;
-#ifdef USINGZ   
-    * v++ = Reinterpret<int64_t>(pt.z); // raw memory copy
+  auto write = [&v](const PolyPath64& node, size_t = 0, size_t = 0)
+    {
+      *v++ = static_cast<int64_t>(node.Polygon().size());
+      *v++ = static_cast<int64_t>(node.Count());
+
+      for (const Point64& pt : node.Polygon())
+      {
+        *v++ = pt.x;
+        *v++ = pt.y;
+#ifdef USINGZ
+        *v++ = Reinterpret<int64_t>(pt.z); // raw memory copy
 #endif
-  }
-  for (size_t i = 0; i < pp->Count(); ++i)
-    CreateCPolyPath64(pp->Child(i), v);
+      }
+
+      return true;
+    };
+
+  write(*pp);
+  details::VisitDescendants(*pp, write);
 }
 
 static void CreateCPolyPathD(const PolyPathD* pp, double*& v)
 {
-  *v++ = static_cast<double>(pp->Polygon().size());
-  *v++ = static_cast<double>(pp->Count());
-  for (const PointD& pt : pp->Polygon())
-  {
-    *v++ = pt.x;
-    *v++ = pt.y;
-#ifdef USINGZ   
-    * v++ = Reinterpret<double>(pt.z); // raw memory copy
+  auto write = [&v](const PolyPathD& node, size_t = 0, size_t = 0)
+    {
+      *v++ = static_cast<double>(node.Polygon().size());
+      *v++ = static_cast<double>(node.Count());
+
+      for (const PointD& pt : node.Polygon())
+      {
+        *v++ = pt.x;
+        *v++ = pt.y;
+#ifdef USINGZ
+        *v++ = Reinterpret<double>(pt.z); // raw memory copy
 #endif
-  }
-  for (size_t i = 0; i < pp->Count(); ++i)
-    CreateCPolyPathD(pp->Child(i), v);
+      }
+
+      return true;
+    };
+
+  write(*pp);
+  details::VisitDescendants(*pp, write);
 }
 
 static int64_t* CreateCPolyTree64(const PolyTree64& tree)
@@ -518,14 +554,14 @@ static int64_t* CreateCPolyTree64(const PolyTree64& tree)
   size_t cnt, array_len;
   GetPolytreeCountAndCStorageSize64(tree, cnt, array_len);
   if (!cnt) return nullptr;
-  // allocate storage
-  int64_t* result = new int64_t[array_len];
-  int64_t* v = result;
+  // allocate storage, owned until it's filled since the walk can throw
+  std::unique_ptr<int64_t[]> result(new int64_t[array_len]);
+  int64_t* v = result.get();
   *v++ = static_cast<int64_t>(array_len);
   *v++ = static_cast<int64_t>(tree.Count());
   for (size_t i = 0; i < tree.Count(); ++i)
     CreateCPolyPath64(tree.Child(i), v);
-  return result;
+  return result.release();
 }
 
 static double* CreateCPolyTreeD(const PolyTreeD& tree)
@@ -534,14 +570,14 @@ static double* CreateCPolyTreeD(const PolyTreeD& tree)
   size_t cnt, array_len;
   GetPolytreeCountAndCStorageSizeD(tree, cnt, array_len);
   if (!cnt) return nullptr;
-  // allocate storage
-  double* result = new double[array_len];
-  double* v = result;
+  // allocate storage, owned until it's filled since the walk can throw
+  std::unique_ptr<double[]> result(new double[array_len]);
+  double* v = result.get();
   *v++ = static_cast<double>(array_len);
   *v++ = static_cast<double>(tree.Count());
   for (size_t i = 0; i < tree.Count(); ++i)
     CreateCPolyPathD(tree.Child(i), v);
-  return result;
+  return result.release();
 }
 
 //////////////////////////////////////////////////////

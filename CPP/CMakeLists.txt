@@ -277,6 +277,7 @@ if(CLIPPER2_TESTS)
   endif()
 
   set(ClipperTests_SRC
+    Tests/TestDeepInput.cpp
     Tests/TestExportHeaders.cpp
     Tests/TestIsCollinear.cpp
     Tests/TestLines.cpp

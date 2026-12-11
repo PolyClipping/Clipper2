@@ -268,42 +268,47 @@ namespace Clipper2Lib {
     inline void PolyPathToPaths64(const PolyPath64& polypath, Paths64& paths)
     {
       paths.emplace_back(polypath.Polygon());
-      for (const auto& child : polypath)
-        PolyPathToPaths64(*child, paths);
+      VisitDescendants(polypath, [&paths](const PolyPath64& pp, size_t, size_t)
+        {
+          paths.emplace_back(pp.Polygon());
+          return true;
+        });
     }
 
     inline void PolyPathToPathsD(const PolyPathD& polypath, PathsD& paths)
     {
       paths.emplace_back(polypath.Polygon());
-      for (const auto& child : polypath)
-        PolyPathToPathsD(*child, paths);
+      VisitDescendants(polypath, [&paths](const PolyPathD& pp, size_t, size_t)
+        {
+          paths.emplace_back(pp.Polygon());
+          return true;
+        });
     }
 
     inline bool PolyPath64ContainsChildren(const PolyPath64& pp)
     {
-      for (const auto& child : pp)
-      {
-        // return false if this child isn't fully contained by its parent
-
-        // checking for a single vertex outside is a bit too crude since
-        // it doesn't account for rounding errors. It's better to check
-        // for consecutive vertices found outside the parent's polygon.
-
-        int outsideCnt = 0;
-        for (const Point64& pt : child->Polygon())
+      return VisitDescendants(pp, [](const PolyPath64& child, size_t, size_t)
         {
-          PointInPolygonResult result = PointInPolygon(pt, pp.Polygon());
-          if (result == PointInPolygonResult::IsInside) --outsideCnt;
-          else if (result == PointInPolygonResult::IsOutside) ++outsideCnt;
-          if (outsideCnt > 1) return false;
-          else if (outsideCnt < -1) break;
-        }
+          // return false if this child isn't fully contained by its parent
 
-        // now check any nested children too
-        if (child->Count() > 0 && !PolyPath64ContainsChildren(*child))
-          return false;
-      }
-      return true;
+          // checking for a single vertex outside is a bit too crude since
+          // it doesn't account for rounding errors. It's better to check
+          // for consecutive vertices found outside the parent's polygon.
+
+          const Path64& parent = static_cast<const PolyPath64*>(child.Parent())->Polygon();
+          int outsideCnt = 0;
+
+          for (const Point64& pt : child.Polygon())
+          {
+            PointInPolygonResult result = PointInPolygon(pt, parent);
+            if (result == PointInPolygonResult::IsInside) --outsideCnt;
+            else if (result == PointInPolygonResult::IsOutside) ++outsideCnt;
+            if (outsideCnt > 1) return false;
+            else if (outsideCnt < -1) break;
+          }
+
+          return true;
+        });
     }
 
     static void OutlinePolyPath(std::ostream& os,
@@ -322,18 +327,24 @@ namespace Clipper2Lib {
       size_t idx, std::string preamble)
     {
       OutlinePolyPath(os, idx, pp.IsHole(), pp.Count(), preamble);
-      for (size_t i = 0; i < pp.Count(); ++i)
-        if (pp.Child(i)->Count())
-          details::OutlinePolyPath64(os, *pp.Child(i), i, preamble + "  ");
+      VisitDescendants(pp, [&os, &preamble](const PolyPath64& child, size_t i, size_t depth)
+        {
+          if (child.Count())
+            OutlinePolyPath(os, i, child.IsHole(), child.Count(), preamble + std::string(2 * depth, ' '));
+          return true;
+        });
     }
 
     static void OutlinePolyPathD(std::ostream& os, const PolyPathD& pp,
       size_t idx, std::string preamble)
     {
       OutlinePolyPath(os, idx, pp.IsHole(), pp.Count(), preamble);
-      for (size_t i = 0; i < pp.Count(); ++i)
-        if (pp.Child(i)->Count())
-          details::OutlinePolyPathD(os, *pp.Child(i), i, preamble + "  ");
+      VisitDescendants(pp, [&os, &preamble](const PolyPathD& child, size_t i, size_t depth)
+        {
+          if (child.Count())
+            OutlinePolyPath(os, i, child.IsHole(), child.Count(), preamble + std::string(2 * depth, ' '));
+          return true;
+        });
     }
 
     template<typename T, typename U>
@@ -771,25 +782,66 @@ namespace Clipper2Lib {
     return PointInPolygon(mp1, path2) == PointInPolygonResult::IsInside;
   }
 
+  namespace details
+  {
+    template <typename T>
+    inline void RDP(const Path<T>& path, std::size_t begin,
+      std::size_t end, double epsSqrd, std::vector<bool>& flags)
+    {
+      // A split can peel off a single point, so the first half goes on in place and the second half waits on the heap
+      std::vector<std::pair<std::size_t, std::size_t>> waiting;
+      auto next_range = [&]()
+        {
+          if (waiting.empty()) return false;
+
+          begin = waiting.back().first;
+          end = waiting.back().second;
+          waiting.pop_back();
+          return true;
+        };
+
+      for (;;)
+      {
+        typename Path<T>::size_type idx = 0;
+        double max_d = 0;
+
+        while (end > begin && path[begin] == path[end]) flags[end--] = false;
+
+        for (typename Path<T>::size_type i = begin + 1; i < end; ++i)
+        {
+          // PerpendicDistFromLineSqrd - avoids expensive Sqrt()
+          double d = PerpendicDistFromLineSqrd(path[i], path[begin], path[end]);
+          if (d <= max_d) continue;
+          max_d = d;
+          idx = i;
+        }
+
+        // A range with no point off its line ends here whatever the tolerance. A NaN or negative one would split it at
+        // index 0, outside the range, and could come back to it forever
+        if (!idx || max_d <= epsSqrd)
+        {
+          if (!next_range()) return;
+
+          continue;
+        }
+
+        flags[idx] = true;
+        const bool first = idx > begin + 1, second = idx < end - 1;
+
+        if (first && second) waiting.emplace_back(idx, end);
+
+        if (first) end = idx;
+        else if (second) begin = idx;
+        else if (!next_range()) return;
+      }
+    }
+  }
+
   template <typename T>
   inline void RDP(const Path<T> path, std::size_t begin,
     std::size_t end, double epsSqrd, std::vector<bool>& flags)
   {
-    typename Path<T>::size_type idx = 0;
-    double max_d = 0;
-    while (end > begin && path[begin] == path[end]) flags[end--] = false;
-    for (typename Path<T>::size_type i = begin + 1; i < end; ++i)
-    {
-      // PerpendicDistFromLineSqrd - avoids expensive Sqrt()
-      double d = PerpendicDistFromLineSqrd(path[i], path[begin], path[end]);
-      if (d <= max_d) continue;
-      max_d = d;
-      idx = i;
-    }
-    if (max_d <= epsSqrd) return;
-    flags[idx] = true;
-    if (idx > begin + 1) RDP(path, begin, idx, epsSqrd, flags);
-    if (idx < end - 1) RDP(path, idx, end, epsSqrd, flags);
+    details::RDP(path, begin, end, epsSqrd, flags);
   }
 
   template <typename T>
@@ -800,7 +852,7 @@ namespace Clipper2Lib {
     std::vector<bool> flags(len);
     flags[0] = true;
     flags[len - 1] = true;
-    RDP(path, 0, len - 1, Sqr(epsilon), flags);
+    details::RDP(path, 0, len - 1, Sqr(epsilon), flags);
     Path<T> result;
     result.reserve(len);
     for (typename Path<T>::size_type i = 0; i < len; ++i)

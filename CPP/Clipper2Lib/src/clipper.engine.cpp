@@ -3630,31 +3630,98 @@ namespace Clipper2Lib {
 
   bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits, OutRec* skip_owner)
   {
-    // nb: use indexing (not an iterator) in case 'splits' is modified inside this loop (#1029)
-    for (size_t idx = 0; idx < splits->size(); ++idx)
-    {
-      OutRec* split = (*splits)[idx]; 
-      if (!split->pts && split->splits)
-      {
-        if (split->recursive_split == outrec) continue;
-        split->recursive_split = outrec; // emptied OutRecs can reference each other
+    // A split's own splits are searched before it is. A row of holes split off one after another chains them as deep
+    // as the row is long, so past the first few the searches waiting on a nested one go on the heap
+    enum class Step { Next, Real, Contains };
+    struct Search { OutRecList* splits; size_t idx; OutRec* split; Step step; };
+    constexpr size_t local_size = 8;
+    Search local[local_size];
+    std::vector<Search> spill;
+    size_t waiting = 0;
 
-        if (CheckSplitOwner(outrec, split->splits, skip_owner)) return true; //#942
+    auto wait = [&](const Search& w)
+      {
+        if (waiting < local_size) local[waiting] = w;
+        else spill.push_back(w);
+
+        ++waiting;
+      };
+
+    auto resume = [&]()
+      {
+        if (--waiting < local_size) return local[waiting];
+
+        const Search w = spill.back();
+        spill.pop_back();
+        return w;
+      };
+
+    Search s = { splits, 0, nullptr, Step::Next };
+
+    for (;;)
+    {
+      if (s.step == Step::Next)
+      {
+        // nb: use indexing (not an iterator) in case 'splits' is modified inside this loop (#1029)
+        if (s.idx >= s.splits->size())
+        {
+          if (!waiting) return false;
+
+          s = resume();
+          continue;
+        }
+
+        s.split = (*s.splits)[s.idx];
+        s.step = Step::Real;
+
+        if (!s.split->pts && s.split->splits)
+        {
+          if (s.split->recursive_split == outrec)
+          {
+            ++s.idx;
+            s.step = Step::Next;
+            continue;
+          }
+
+          s.split->recursive_split = outrec; // emptied OutRecs can reference each other
+          wait(s); //#942
+          s = { s.split->splits, 0, nullptr, Step::Next };
+          continue;
+        }
       }
 
-      const bool disposed = split->is_disposed;
-      split = GetRealOutRec(split);
+      if (s.step == Step::Real)
+      {
+        const bool disposed = s.split->is_disposed;
+        OutRec* split = GetRealOutRec(s.split);
 
-      // a disposed split leads on to its source's owner, which is no piece of the source
-      if (!split || split == outrec || (disposed && split == skip_owner) || split->recursive_split == outrec) continue;
-      split->recursive_split = outrec; // prevent infinite loops
+        // a disposed split leads on to its source's owner, which is no piece of the source
+        if (!split || split == outrec || (disposed && split == skip_owner) || split->recursive_split == outrec)
+        {
+          ++s.idx;
+          s.step = Step::Next;
+          continue;
+        }
 
-      if (split->splits && CheckSplitOwner(outrec, split->splits, skip_owner))
-        return true;    
+        split->recursive_split = outrec; // prevent infinite loops
+        s.split = split;
+        s.step = Step::Contains;
+
+        if (split->splits)
+        {
+          wait(s);
+          s = { split->splits, 0, nullptr, Step::Next };
+          continue;
+        }
+      }
+
+      OutRec* split = s.split;
+      ++s.idx;
+      s.step = Step::Next;
 
       if (!CheckBoundsImpl(split) || !split->bounds.Contains(outrec->bounds) ||
         !Path2ContainsPath1Indexed(outrec->pts, split, pip_index_threshold_)) continue;
-     
+
       if (!IsValidOwner(outrec, split)) // split is owned by outrec! (#957)
       {
         split->owner = outrec->owner;
@@ -3663,9 +3730,7 @@ namespace Clipper2Lib {
 
       outrec->owner = split;
       return true;
-      
     }
-    return false;
   }
 
   // A vertex near the boundary can change sides after rounding
@@ -3767,6 +3832,7 @@ namespace Clipper2Lib {
 
       outrec->owner = expected;
 
+      // only an unowned sweep owner can still be unplaced here, and placing it climbs and nests no further
       if (expected && !expected->polypath)
         RecursiveCheckOwners(expected, polypath);
     }
@@ -3774,13 +3840,8 @@ namespace Clipper2Lib {
     outrec->nests_as_sweep = true;
   }
 
-  void ClipperBase::RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath)
+  inline ClipperBase::OwnerClimb ClipperBase::ClimbOwners(OutRec* outrec)
   {
-    // pre-condition: outrec will have valid bounds
-    // post-condition: if a valid path, outrec will have a polypath
-
-    if (outrec->polypath || outrec->bounds.IsEmpty()) return;
-
     OutRec* sweep_owner = outrec->is_sweep_ring ? outrec->owner : nullptr;
 
     while (sweep_owner && sweep_owner->is_joined) sweep_owner = sweep_owner->owner;
@@ -3813,15 +3874,22 @@ namespace Clipper2Lib {
       outrec->owner = outrec->owner->owner;
     }
 
-    if (outrec->owner && !outrec->owner->polypath)
-      RecursiveCheckOwners(outrec->owner, polypath);
+    return { outrec, sweep_owner, chain_end, sweep_chain };
+  }
+
+  inline void ClipperBase::PlaceOutRec(const OwnerClimb& climb, PolyPath* polypath)
+  {
+    OutRec* outrec = climb.outrec;
+    OutRec* sweep_owner = climb.sweep_owner;
+    OutRec* chain_end = climb.chain_end;
 
     // the chain ends at the root or inside a ring of the other type, as the sweep has it if that ring nests so
-    outrec->nests_as_sweep = sweep_chain && (!outrec->owner || (outrec->owner == chain_end &&
+    outrec->nests_as_sweep = climb.sweep_chain && (!outrec->owner || (outrec->owner == chain_end &&
       chain_end->is_sweep_ring && chain_end->is_sweep_outer != outrec->is_sweep_outer && chain_end->nests_as_sweep));
 
     // past same-type siblings, the ring the climb accepts is the one the sweep puts the ring beside
-    if (sweep_chain && chain_end && chain_end->is_sweep_ring && chain_end->is_sweep_outer == outrec->is_sweep_outer)
+    if (climb.sweep_chain && chain_end && chain_end->is_sweep_ring &&
+      chain_end->is_sweep_outer == outrec->is_sweep_outer)
       sweep_owner = chain_end;
 
     if (sweep_owner)
@@ -3831,6 +3899,32 @@ namespace Clipper2Lib {
       outrec->polypath = outrec->owner->polypath->AddChild(outrec->path);
     else
       outrec->polypath = polypath->AddChild(outrec->path);
+  }
+
+  void ClipperBase::RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath)
+  {
+    // pre-condition: outrec will have valid bounds
+    // post-condition: if a valid path, outrec will have a polypath
+
+    if (outrec->polypath || outrec->bounds.IsEmpty()) return;
+
+    const OwnerClimb climb = ClimbOwners(outrec);
+
+    if (outrec->owner && !outrec->owner->polypath) PlaceOwners(outrec->owner, polypath);
+
+    PlaceOutRec(climb, polypath);
+  }
+
+  void ClipperBase::PlaceOwners(OutRec* owner, PolyPath* polypath)
+  {
+    // An owner is placed before the rings inside it, so the climbs of owners not yet placed come first, then their
+    // placements from the outermost in. That chain is as long as the input nests deep, so it's kept on the heap
+    std::vector<OwnerClimb> owners;
+
+    for (; owner && !owner->polypath && !owner->bounds.IsEmpty(); owner = owner->owner)
+      owners.push_back(ClimbOwners(owner));
+
+    for (auto it = owners.rbegin(); it != owners.rend(); ++it) PlaceOutRec(*it, polypath);
   }
 
   void Clipper64::BuildPaths64(Paths64& solutionClosed, Paths64* solutionOpen)

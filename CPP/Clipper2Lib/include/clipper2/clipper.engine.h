@@ -397,6 +397,11 @@ namespace Clipper2Lib {
 		void ProcessHorzJoins();
 
 		void Split(Active& e, const Point64& pt);
+		// a ring's owner search, held until its owner is in the tree
+		struct OwnerClimb { OutRec* outrec; OutRec* sweep_owner; OutRec* chain_end; bool sweep_chain; };
+		inline OwnerClimb ClimbOwners(OutRec* outrec);
+		inline void PlaceOutRec(const OwnerClimb& climb, PolyPath* polypath);
+		void PlaceOwners(OutRec* owner, PolyPath* polypath);
 		inline void CheckJoinLeft(Active& e,
 			const Point64& pt, bool check_curr_x = false);
 		inline void CheckJoinRight(Active& e,
@@ -499,6 +504,76 @@ namespace Clipper2Lib {
 	typedef typename std::vector<std::unique_ptr<PolyPath64>> PolyPath64List;
 	typedef typename std::vector<std::unique_ptr<PolyPathD>>  PolyPathDList;
 
+	// A PolyTree nests as deep as its input does, so these walks keep the path down the tree on the heap instead of
+	// recursing once per level
+	namespace details
+	{
+		// Calls visit(node, index in its parent, depth below root) for root's descendants in pre-order, and stops
+		// when visit returns false
+		template <typename T, typename Visit>
+		inline bool VisitDescendants(const T& root, Visit&& visit)
+		{
+			using Iter = decltype(root.begin());
+
+			if (root.begin() == root.end()) return true;
+
+			struct Frame { Iter first; Iter next; Iter last; };
+			std::vector<Frame> path{ { root.begin(), root.begin(), root.end() } };
+
+			while (!path.empty())
+			{
+				Frame& top = path.back();
+
+				if (top.next == top.last)
+				{
+					path.pop_back();
+					continue;
+				}
+
+				const T& node = **top.next;
+				const size_t idx = static_cast<size_t>(top.next++ - top.first);
+
+				if (!visit(node, idx, path.size())) return false;
+
+				if (node.begin() != node.end()) path.push_back({ node.begin(), node.begin(), node.end() });
+			}
+
+			return true;
+		}
+
+		// Adds each child's subtree total to its parent's running sum in child order, as the recursive sum did, so
+		// the result is the same double
+		template <typename T>
+		inline double SubtreeArea(const T& root)
+		{
+			using Iter = decltype(root.begin());
+
+			if (root.begin() == root.end()) return Area(root.Polygon());
+
+			struct Frame { Iter next; Iter last; double sum; };
+			std::vector<Frame> path{ { root.begin(), root.end(), Area(root.Polygon()) } };
+
+			for (;;)
+			{
+				Frame& top = path.back();
+
+				if (top.next != top.last)
+				{
+					const T& child = **top.next++;
+					path.push_back({ child.begin(), child.end(), Area(child.Polygon()) });
+					continue;
+				}
+
+				const double sum = top.sum;
+				path.pop_back();
+
+				if (path.empty()) return sum;
+
+				path.back().sum += sum;
+			}
+		}
+	}
+
 	class PolyPath64 : public PolyPath {
 	private:
 		PolyPath64List childs_;
@@ -508,7 +583,8 @@ namespace Clipper2Lib {
 		explicit PolyPath64(PolyPath64* parent, const Path64& path) : PolyPath(parent) { polygon_ = path; }
 
 		~PolyPath64() override {
-			childs_.resize(0);
+			// most nodes are leaves
+			if (!childs_.empty()) Clear();
 		}
 
 		PolyPath64* operator [] (size_t index) const
@@ -531,7 +607,30 @@ namespace Clipper2Lib {
 
 		void Clear() override
 		{
-			childs_.resize(0);
+			// Destroying a child destroys its subtree one level per call, so leaves are deleted one at a time instead,
+			// following parent links back up. Each list is reversed first so children are freed in their original order
+			PolyPath64* node = this;
+			std::reverse(childs_.begin(), childs_.end());
+
+			while (!childs_.empty())
+			{
+				PolyPath64* child = node->childs_.back().get();
+
+				if (!child->childs_.empty())
+				{
+					std::reverse(child->childs_.begin(), child->childs_.end());
+					node = child;
+					continue;
+				}
+
+				node->childs_.pop_back();
+
+				while (node != this && node->childs_.empty())
+				{
+					node = static_cast<PolyPath64*>(node->parent_);
+					node->childs_.pop_back();
+				}
+			}
 		}
 
 		size_t Count() const override
@@ -543,9 +642,7 @@ namespace Clipper2Lib {
 
 		double Area() const
 		{
-			return std::accumulate(childs_.cbegin(), childs_.cend(),
-				Clipper2Lib::Area<int64_t>(polygon_),
-				[](double a, const auto& child) {return a + child->Area(); });
+			return details::SubtreeArea(*this);
 		}
 
 	};
@@ -575,7 +672,8 @@ namespace Clipper2Lib {
 		}
 
 		~PolyPathD() override {
-			childs_.resize(0);
+			// most nodes are leaves
+			if (!childs_.empty()) Clear();
 		}
 
 		PolyPathD* operator [] (size_t index) const
@@ -606,7 +704,30 @@ namespace Clipper2Lib {
 
 		void Clear() override
 		{
-			childs_.resize(0);
+			// Destroying a child destroys its subtree one level per call, so leaves are deleted one at a time instead,
+			// following parent links back up. Each list is reversed first so children are freed in their original order
+			PolyPathD* node = this;
+			std::reverse(childs_.begin(), childs_.end());
+
+			while (!childs_.empty())
+			{
+				PolyPathD* child = node->childs_.back().get();
+
+				if (!child->childs_.empty())
+				{
+					std::reverse(child->childs_.begin(), child->childs_.end());
+					node = child;
+					continue;
+				}
+
+				node->childs_.pop_back();
+
+				while (node != this && node->childs_.empty())
+				{
+					node = static_cast<PolyPathD*>(node->parent_);
+					node->childs_.pop_back();
+				}
+			}
 		}
 
 		size_t Count() const override
@@ -618,9 +739,7 @@ namespace Clipper2Lib {
 
 		double Area() const
 		{
-			return std::accumulate(childs_.begin(), childs_.end(),
-				Clipper2Lib::Area<double>(polygon_),
-				[](double a, const auto& child) {return a + child->Area(); });
+			return details::SubtreeArea(*this);
 		}
 	};
 
