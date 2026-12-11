@@ -1936,10 +1936,11 @@ namespace Clipper2Lib {
   // nested such a ring under the rest of the ring instead of under the loop, so there it still counts.
   bool ClipperBase::IsTwistARegion(OutRec* twist, OutRec** waits_for) const
   {
+    // these are static since MSVC's legacy lambda processor rejects lambdas reading local constants they don't capture
     // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
-    constexpr double near_dist = 0.7;
+    static constexpr double near_dist = 0.7;
     // relative to ip, doubles below this give distances to within a thousandth of a unit
-    constexpr int64_t local_limit = int64_t(1) << 40;
+    static constexpr int64_t local_limit = int64_t(1) << 40;
     const OutRec* outrec = twist->is_twist ? twist->owner : nullptr;
     const Point64 ip = twist->pts->pt;
     const Point64 corners[3] = { ip, twist->pts->next->pt, twist->pts->next->next->pt };
