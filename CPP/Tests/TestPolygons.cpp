@@ -728,3 +728,26 @@ TEST(Clipper2Tests, TestEqualDxBoundsNestHoleOfSplitRing)
   EXPECT_EQ(PointInPolygon(in_hole, owner->Polygon()), PointInPolygonResult::IsInside);
   EXPECT_EQ(PointInPolygon(in_hole, owner->Child(0)->Polygon()), PointInPolygonResult::IsInside);
 }
+
+TEST(Clipper2Tests, TestDifferenceKeepsHoleBelowSharedTop)
+{
+  // the clip's edges into -9924,-5706 came within rounding of each other at a crossing three rows below that top and
+  // were joined there, so the ring ran straight between their last points 4630,7834 and 1945,4019 and lost the hole
+  Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ -9940,-5704, 6164,-4632, 4630,7836 }),
+    Clipper2Lib::MakePath({ -7132,7306, -9995,-6027, -5538,2628 }) };
+  Clipper2Lib::Paths64 clip = { Clipper2Lib::MakePath({ -9924,-5706, 1945,4019, 4632,7836 }) };
+  Clipper2Lib::Paths64 solution = Clipper2Lib::Difference(subject, clip, Clipper2Lib::FillRule::NonZero);
+  const auto winding = [&solution](const Clipper2Lib::Point64& pt)
+  {
+    int result = 0;
+
+    for (const Clipper2Lib::Path64& path : solution)
+      if (Clipper2Lib::PointInPolygon(pt, path) == Clipper2Lib::PointInPolygonResult::IsInside)
+        result += Clipper2Lib::IsPositive(path) ? 1 : -1;
+
+    return result;
+  };
+
+  EXPECT_EQ(winding(Clipper2Lib::Point64(-1116, 2050)), 0);
+  EXPECT_EQ(winding(Clipper2Lib::Point64(0, 0)), 1);
+}

@@ -3289,6 +3289,13 @@ namespace Clipper2Lib {
     return result;
   }
 
+  // the ring ends of edges joined at pt can be linked directly when each lies within rounding of the other edge
+  inline bool RingEndsMeet(const Active& a, const Active& b)
+  {
+    return PerpendicDistFromLineSqrd(GetLastOp(a)->pt, b.bot, b.top) <= 1 &&
+      PerpendicDistFromLineSqrd(GetLastOp(b)->pt, a.bot, a.top) <= 1;
+  }
+
   void ClipperBase::AddTrialHorzJoin(OutPt* op)
   {
     if (op->outrec->is_open) return;
@@ -3652,8 +3659,8 @@ namespace Clipper2Lib {
     // pt is exact at e's own vertex, where a rounded x match can hide a gap between the edges
     if (pt == e.bot && !IsCollinear(prev->bot, pt, prev->top)) return;
 
-    // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
-    if (e.outrec != prev->outrec && IsFront(*prev)) AddOutPt(e, pt);
+    // linking the ring ends without pt cuts off the region between the edges if it is filled or the ends lie apart
+    if (e.outrec != prev->outrec && (IsFront(*prev) || !RingEndsMeet(e, *prev))) AddOutPt(e, pt);
 
     if (e.outrec->idx == prev->outrec->idx)
       AddLocalMaxPoly(*prev, e, pt);
@@ -3685,8 +3692,8 @@ namespace Clipper2Lib {
     // pt is exact at e's own vertex, where a rounded x match can hide a gap between the edges
     if (pt == e.bot && !IsCollinear(next->bot, pt, next->top)) return;
 
-    // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
-    if (e.outrec != next->outrec && IsFront(e)) AddOutPt(e, pt);
+    // linking the ring ends without pt cuts off the region between the edges if it is filled or the ends lie apart
+    if (e.outrec != next->outrec && (IsFront(e) || !RingEndsMeet(e, *next))) AddOutPt(e, pt);
 
     if (e.outrec->idx == next->outrec->idx)
       AddLocalMaxPoly(e, *next, pt);
