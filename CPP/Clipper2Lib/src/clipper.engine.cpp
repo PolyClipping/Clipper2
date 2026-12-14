@@ -1438,6 +1438,56 @@ namespace Clipper2Lib {
   }
 
 
+  // Check separation at the first top the sweep reaches. Allow a common top.
+  inline bool StaysApart(const Active& r, const Active& b, int side)
+  {
+    return r.top == b.top || (b.top.y > r.top.y ? CrossProductSign(r.bot, r.top, b.top) == side :
+      CrossProductSign(r.top, b.bot, b.top) == -side);
+  }
+
+
+  // Crossing a rounded tie can cut off a tip when a resident returns to the nearer bound's maximum. Among residents
+  // the right bound would pass, trim a disjoint left prefix or right suffix. Shared starts keep their order.
+  Active* ClipperBase::TrimTiedCrossings(Active& left, Active& right)
+  {
+    if (IsOpen(left) || IsHorizontal(left) || IsHorizontal(right)) return nullptr;
+
+    Active* first = nullptr;
+    Active* last = &left;
+    int side = 0;
+    bool paired = false;
+
+    for (Active* r = left.next_in_ael; r && IsValidAelOrder(*r, right); r = r->next_in_ael)
+    {
+      if (r->curr_x != left.curr_x || IsJoined(*r) || IsOpen(*r) || IsHorizontal(*r)) return nullptr;
+
+      if (r->bot == left.bot && side >= 0) continue;
+
+      const int d = CrossProductSign(r->bot, r->top, left.bot);
+
+      if (!d || (side && side != d) || (d > 0 && r->prev_in_ael != last) ||
+        !StaysApart(*r, left, d) || !StaysApart(*r, right, d))
+        return nullptr;
+
+      if (!first) first = r;
+
+      last = r;
+      side = d;
+      const Active& b = d > 0 ? left : right;
+
+      if (IsMaxima(*r) && r->vertex_top == (IsMaxima(b) ? b.vertex_top : NextVertex(b))) paired = true;
+    }
+
+    if (!paired) return nullptr;
+
+    if (side < 0) return first;
+
+    while (left.prev_in_ael != last) SwapPositionsInAEL(left, *left.next_in_ael);
+
+    return nullptr;
+  }
+
+
   void ClipperBase::InsertLocalMinimaIntoAEL(int64_t bot_y)
   {
     LocalMinima* local_minima;
@@ -1505,6 +1555,10 @@ namespace Clipper2Lib {
       left_bound->is_left_bound = true;
       InsertLeftEdge(*left_bound, finger);
       finger = left_bound;
+      Active* stop = nullptr;
+
+      if (right_bound && left_bound->next_in_ael && left_bound->next_in_ael->curr_x == left_bound->curr_x)
+        stop = TrimTiedCrossings(*left_bound, *right_bound);
 
       if (IsOpen(*left_bound))
       {
@@ -1530,7 +1584,7 @@ namespace Clipper2Lib {
             CheckJoinLeft(*left_bound, left_bound->bot);
         }
 
-        while (right_bound->next_in_ael &&
+        while (right_bound->next_in_ael && right_bound->next_in_ael != stop &&
           IsValidAelOrder(*right_bound->next_in_ael, *right_bound))
         {
           IntersectEdges(*right_bound, *right_bound->next_in_ael, right_bound->bot);

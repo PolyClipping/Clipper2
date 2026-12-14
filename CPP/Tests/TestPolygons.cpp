@@ -518,3 +518,16 @@ TEST(Clipper2Tests, TestSelfClipKeepsSpike) // PolyClipping/Clipper2#28
   EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Union(subject, subject, Clipper2Lib::FillRule::NonZero)), 22);
   EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(subject, subject, Clipper2Lib::FillRule::NonZero)), 22);
 }
+
+TEST(Clipper2Tests, TestSelfClipSkipsTiedCrossings) // PolyClipping/Clipper2#28
+{
+  // at y = 8 the edge from 0,10 to 3,0 lies 0.4 left of the minimum at 1,8, and at y = 15 the edges from 17,22 and
+  // 14,28 lie 0.45 and 0.2 left of the minimum at 22,15, yet all of them round onto their minimum
+  const Clipper2Lib::Paths64 lobe = { Clipper2Lib::MakePath({ 3,0, 0,10, 8,4, 1,8, 1,7 }) };
+  const Clipper2Lib::Paths64 spike = { Clipper2Lib::MakePath({ 30,2, 17,22, 14,28, 23,13, 22,15 }) };
+
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Union(lobe, lobe, Clipper2Lib::FillRule::NonZero)), 6);
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(lobe, lobe, Clipper2Lib::FillRule::NonZero)), 6);
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Union(spike, spike, Clipper2Lib::FillRule::NonZero)), 7.5);
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(spike, spike, Clipper2Lib::FillRule::NonZero)), 7.5);
+}

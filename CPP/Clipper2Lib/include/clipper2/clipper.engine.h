@@ -360,6 +360,7 @@ namespace Clipper2Lib {
 		inline bool CheckBoundsImpl(OutRec* outrec);
 		void SetWindCountForClosedPathEdge(Active &edge);
 		void SetWindCountForOpenPathEdge(Active &e);
+		Active* TrimTiedCrossings(Active& left, Active& right);
 		void InsertLocalMinimaIntoAEL(int64_t bot_y);
 		void InsertLeftEdge(Active &e, Active* finger);
 		inline void PushHorz(Active &e);
