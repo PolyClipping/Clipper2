@@ -326,11 +326,14 @@ namespace Clipper2Lib {
     static void OutlinePolyPath64(std::ostream& os, const PolyPath64& pp,
       size_t idx, std::string preamble)
     {
-      OutlinePolyPath(os, idx, pp.IsHole(), pp.Count(), preamble);
-      VisitDescendants(pp, [&os, &preamble](const PolyPath64& child, size_t i, size_t depth)
+      // IsHole climbs to the root, so each descendant's level comes from pp's instead
+      const size_t level = pp.Level();
+      OutlinePolyPath(os, idx, level && !(level & 1), pp.Count(), preamble);
+      VisitDescendants(pp, [&os, &preamble, level](const PolyPath64& child, size_t i, size_t depth)
         {
           if (child.Count())
-            OutlinePolyPath(os, i, child.IsHole(), child.Count(), preamble + std::string(2 * depth, ' '));
+            OutlinePolyPath(os, i, !((level + depth) & 1), child.Count(), preamble + std::string(2 * depth, ' '));
+
           return true;
         });
     }
@@ -338,11 +341,14 @@ namespace Clipper2Lib {
     static void OutlinePolyPathD(std::ostream& os, const PolyPathD& pp,
       size_t idx, std::string preamble)
     {
-      OutlinePolyPath(os, idx, pp.IsHole(), pp.Count(), preamble);
-      VisitDescendants(pp, [&os, &preamble](const PolyPathD& child, size_t i, size_t depth)
+      // IsHole climbs to the root, so each descendant's level comes from pp's instead
+      const size_t level = pp.Level();
+      OutlinePolyPath(os, idx, level && !(level & 1), pp.Count(), preamble);
+      VisitDescendants(pp, [&os, &preamble, level](const PolyPathD& child, size_t i, size_t depth)
         {
           if (child.Count())
-            OutlinePolyPath(os, i, child.IsHole(), child.Count(), preamble + std::string(2 * depth, ' '));
+            OutlinePolyPath(os, i, !((level + depth) & 1), child.Count(), preamble + std::string(2 * depth, ' '));
+
           return true;
         });
     }
