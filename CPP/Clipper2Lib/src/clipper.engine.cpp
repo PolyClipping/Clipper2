@@ -425,7 +425,7 @@ namespace Clipper2Lib {
     return e.join_with != JoinWith::NoJoin;
   }
 
-  inline void SetOwner(OutRec* outrec, OutRec* new_owner)
+  inline void SetOwner(OutRec* outrec, OutRec* new_owner, bool outrec_is_new = false)
   {
     //precondition1: new_owner is never null
     OutRec* owner = GetRealOutRec(new_owner->owner);
@@ -438,9 +438,11 @@ namespace Clipper2Lib {
 
     OutRec* tmp = new_owner;
 
-    while (tmp && tmp != outrec) tmp = tmp->owner;
+    // no owner chain can reach a new outrec, so the climb, as long as the input nests deep, is skipped
+    if (!outrec_is_new)
+      while (tmp && tmp != outrec) tmp = tmp->owner;
 
-    if (tmp)
+    if (tmp == outrec)
     {
       new_owner->owner = outrec->owner;
       new_owner->is_sweep_ring = false;
@@ -657,6 +659,15 @@ namespace Clipper2Lib {
     else return PointInPolygonResult::IsInside;
   }
 
+  // Outside the ring's bounds a point is outside the ring, which PointInOpPolygon finds only after walking all of it
+  inline PointInPolygonResult PointInOpPolygon(const Point64& pt, OutPt* op, const Rect64& bounds)
+  {
+    if (pt.x < bounds.left || pt.x > bounds.right || pt.y < bounds.top || pt.y > bounds.bottom)
+      return PointInPolygonResult::IsOutside;
+
+    return PointInOpPolygon(pt, op);
+  }
+
   inline Path64 GetCleanPath(OutPt* op)
   {
     Path64 result;
@@ -680,14 +691,14 @@ namespace Clipper2Lib {
     return result;
   }
 
-  inline bool Path2ContainsPath1(OutPt* op1, OutPt* op2)
+  inline bool Path2ContainsPath1(OutPt* op1, OutPt* op2, const Rect64* op2_bounds = nullptr)
   {
     // this function accommodates rounding errors that 
     // can cause path micro intersections
     PointInPolygonResult pip = PointInPolygonResult::IsOn;
     OutPt* op = op1;
     do {
-      switch (PointInOpPolygon(op->pt, op2))
+      switch (op2_bounds ? PointInOpPolygon(op->pt, op2, *op2_bounds) : PointInOpPolygon(op->pt, op2))
       {
       case PointInPolygonResult::IsOutside:
         if (pip == PointInPolygonResult::IsOutside) return false;
@@ -1584,7 +1595,8 @@ namespace Clipper2Lib {
       if (prevHotEdge)
       {
         if (using_polytree_)
-          SetOwner(outrec, prevHotEdge->outrec);
+          SetOwner(outrec, prevHotEdge->outrec, true);
+
         if (OutrecIsAscending(prevHotEdge) == is_new)
           SetSides(*outrec, e2, e1);
         else
@@ -2773,6 +2785,25 @@ namespace Clipper2Lib {
     } while (op != outrec->pts);
   }
 
+  inline Rect64 FixOutRecPtsGetBounds(OutRec* outrec)
+  {
+    OutPt* op = outrec->pts;
+    int64_t left = op->pt.x, top = op->pt.y, right = left, bottom = top;
+
+    do
+    {
+      op->outrec = outrec;
+      const int64_t x = op->pt.x, y = op->pt.y;
+      left = x < left ? x : left;
+      right = x > right ? x : right;
+      top = y < top ? y : top;
+      bottom = y > bottom ? y : bottom;
+      op = op->next;
+    } while (op != outrec->pts);
+
+    return Rect64(left, top, right, bottom);
+  }
+
   inline bool SetHorzSegHeadingForward(HorzSegment& hs, OutPt* opP, OutPt* opN)
   {
     if (opP->pt.x == opN->pt.x) return false;
@@ -2836,14 +2867,25 @@ namespace Clipper2Lib {
     HorzSegmentList::iterator hs1 = horz_seg_list_.begin(), hs2;
     HorzSegmentList::iterator hs_end = hs1 +j;
     HorzSegmentList::iterator hs_end1 = hs_end - 1;
+    // The segments after hs1 stay sorted by left end until a join moves an hs2's left_op to another x. While they do,
+    // once one starts at or past hs1's right end the rest do too
+    bool sorted = true;
 
     for (; hs1 != hs_end1; ++hs1)
     {
       for (hs2 = hs1 + 1; hs2 != hs_end; ++hs2)
       {
-        if ((hs2->left_op->pt.x >= hs1->right_op->pt.x) ||
-          (hs2->left_to_right == hs1->left_to_right) ||
+        if (hs2->left_op->pt.x >= hs1->right_op->pt.x)
+        {
+          if (sorted) break;
+
+          continue;
+        }
+
+        if ((hs2->left_to_right == hs1->left_to_right) ||
           (hs2->right_op->pt.x <= hs1->left_op->pt.x)) continue;
+
+        const int64_t hs2_left_x = hs2->left_op->pt.x;
         int64_t curr_y = hs1->left_op->pt.y;
         if (hs1->left_to_right)
         {
@@ -2871,6 +2913,8 @@ namespace Clipper2Lib {
             DuplicateOp(hs1->left_op, false));
           horz_join_list_.emplace_back(join);
         }
+
+        sorted = sorted && hs2->left_op->pt.x == hs2_left_x;
       }
     }
   }
@@ -2887,6 +2931,10 @@ namespace Clipper2Lib {
 
   void ClipperBase::ProcessHorzJoins()
   {
+    // A ring that splits off one piece after another leaves the long rest in or2 each time, then splits that again.
+    // Bounds taken while relabelling the rest spare walking it for each of the piece's points
+    OutRec* last_split = nullptr;
+
     for (const HorzJoin& j : horz_join_list_)
     {
       OutRec* or1 = GetRealOutRec(j.op1->outrec);
@@ -2904,7 +2952,13 @@ namespace Clipper2Lib {
         or1->is_sweep_ring = false;
         or2 = NewOutRec();
         or2->pts = op1b;
-        FixOutRecPts(or2);
+        const bool splits_again = using_polytree_ && or1 == last_split;
+        Rect64 or2_bounds;
+
+        if (splits_again)
+          or2_bounds = FixOutRecPtsGetBounds(or2);
+        else
+          FixOutRecPts(or2);
 
         //if or1->pts has moved to or2 then update or1->pts!!
         if (or1->pts->outrec == or2)
@@ -2915,7 +2969,7 @@ namespace Clipper2Lib {
 
         if (using_polytree_) //#498, #520, #584, D#576, #618
         {          
-          if (Path2ContainsPath1(or1->pts, or2->pts))
+          if (Path2ContainsPath1(or1->pts, or2->pts, splits_again ? &or2_bounds : nullptr))
           {
             //swap or1's & or2's pts
             OutPt* tmp = or1->pts;
@@ -2935,6 +2989,7 @@ namespace Clipper2Lib {
 
           if (!or1->splits) or1->splits = new OutRecList();
           or1->splits->emplace_back(or2);
+          last_split = or2;
         }
         else
           or2->owner = or1;
