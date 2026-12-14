@@ -1344,6 +1344,11 @@ namespace Clipper2Lib {
     int i = CrossProductSign(resident.top, newcomer.bot, newcomer.top);
     if (i != 0) return i < 0;
 
+    // the resident's top is on the newcomer's line, so the resident stays on its bot's side of that line, and that
+    // side gives their order where the rounded curr_x hides it
+    i = CrossProductSign(resident.bot, newcomer.bot, newcomer.top);
+    if (i != 0) return i < 0;
+
     //edges must be collinear to get here
     //for starting open paths, place them according to
     //the direction they're about to turn

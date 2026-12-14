@@ -508,3 +508,13 @@ TEST(Clipper2Tests, TestSelfClipKeepsConvergingEdges) // PolyClipping/Clipper2#2
   EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(subject, subject, Clipper2Lib::FillRule::NonZero)), 1);
   EXPECT_TRUE(Clipper2Lib::Xor(subject, subject, Clipper2Lib::FillRule::NonZero).empty());
 }
+
+TEST(Clipper2Tests, TestSelfClipKeepsSpike) // PolyClipping/Clipper2#28
+{
+  // at y = 5 the edge from 6,8 to 9,1 lies 2/7 right of the minimum at 7,5 and rounds onto it, and its top is in
+  // line with the minimum's right bound, so the two edges seem to run together
+  const Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 1,1, 1,8, 4,5, 6,8, 9,1, 8,3, 7,5 }) };
+
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Union(subject, subject, Clipper2Lib::FillRule::NonZero)), 22);
+  EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(subject, subject, Clipper2Lib::FillRule::NonZero)), 22);
+}
