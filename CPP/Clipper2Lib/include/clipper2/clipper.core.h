@@ -1159,8 +1159,10 @@ namespace Clipper2Lib
       // rounding the absolute value resolves an exact tie the same way for any segment
       if constexpr (std::is_integral_v<T>)
       {
-        ip.x = static_cast<T>(RoundToInt64(ln1a.x + t * dx1));
-        ip.y = static_cast<T>(RoundToInt64(ln1a.y + t * dy1));
+        // past 2^53 the rounded absolute coordinate can leave seg1's bounds, even the coordinate range
+        ip.x = static_cast<T>(std::clamp(RoundToInt64(ln1a.x + t * dx1),
+          wide((std::min)(ln1a.x, ln1b.x)), wide((std::max)(ln1a.x, ln1b.x))));
+        ip.y = static_cast<T>(std::clamp(RoundToInt64(ln1a.y + t * dy1), wide(ln1b.y), wide(ln1a.y)));
 
         // an end of one segment within half a unit of the other's line is the crossing as nearly
         // as rounding can place it, so a crossing rounded beside it takes that end rather than

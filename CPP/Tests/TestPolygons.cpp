@@ -481,6 +481,52 @@ TEST(Clipper2Tests, TestUnionKeepsHoleAroundIsland)
   EXPECT_EQ(winding(Clipper2Lib::Point64(4930000, 1150000)), 1);
 }
 
+TEST(Clipper2Tests, TestUnionKeepsHoleBesideFarCrossing) // PolyClipping/Clipper2#24
+{
+  // the far triangles crossed where the default build rounded x to MAX_COORD + 1, and that vertex stopped the notch
+  // of TestUnionKeepsHoleBetweenTouchingContours being proven a hole
+  using namespace Clipper2Lib;
+  const Point64 notch(4982938, 1198918);
+
+  for (const int64_t far_x : { MAX_COORD - 16, MAX_COORD - 8192 })
+  {
+    const Paths64 subject = { MakePath({ 9035040,-1518829, 8467159,-916142, 3130000,0, 3351655,4512897,
+      2983653,4903454, -4290000,1480000, 2860000,-7470000 }),
+      TranslatePath(MakePath({ -127,-1000, 0,1000, -4096,1000 }), far_x, 0) };
+    const Paths64 clip = { MakePath({ 6864912,5923282, -155381,8234882, 9645694,-2166911 }),
+      TranslatePath(MakePath({ 0,-900, -120,1100, -1024,1100 }), far_x, 0) };
+    Clipper64 clipper;
+    clipper.AddSubject(subject);
+    clipper.AddClip(clip);
+    Paths64 solution;
+    clipper.Execute(ClipType::Union, FillRule::NonZero, solution);
+    const Rect64 bounds = GetBounds(solution);
+    EXPECT_TRUE(bounds.left >= MIN_COORD && bounds.right <= MAX_COORD && bounds.top >= MIN_COORD &&
+      bounds.bottom <= MAX_COORD) << far_x;
+    int outers = 0, holes = 0;
+
+    for (const Path64& path : solution)
+      if (PointInPolygon(notch, path) == PointInPolygonResult::IsInside) ++(IsPositive(path) ? outers : holes);
+
+    EXPECT_EQ(outers, 1) << far_x;
+    EXPECT_EQ(holes, 1) << far_x;
+
+    PolyTree64 tree;
+    clipper.Execute(ClipType::Union, FillRule::NonZero, tree);
+    int tree_holes = 0;
+
+    for (const auto& outer : tree)
+    {
+      if (PointInPolygon(notch, outer->Polygon()) != PointInPolygonResult::IsInside) continue;
+
+      for (const auto& hole : *outer)
+        tree_holes += PointInPolygon(notch, hole->Polygon()) == PointInPolygonResult::IsInside;
+    }
+
+    EXPECT_EQ(tree_holes, 1) << far_x;
+  }
+}
+
 TEST(Clipper2Tests, TestUnionKeepsThinLobe)
 {
   // the crossing rounds onto a vertex beside it, leaving one lobe a triangle about 140 long and 1.4 wide that two
