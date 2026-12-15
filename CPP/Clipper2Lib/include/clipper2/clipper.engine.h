@@ -316,6 +316,8 @@ namespace Clipper2Lib {
 		FillRule fillrule_ = FillRule::EvenOdd;
 		FillRule fillpos = FillRule::Positive;
 		int64_t bot_y_ = 0;
+		// Scanbeams at or below this y lie within 2^50 of every edge's bottom, where TopX stays within the edge
+		int64_t deep_y_ = 0;
 		// Every active edge's curr_x is already TopX(top_y). Set by DoIntersections
 		// and only valid for the DoTopOfScanbeam call that immediately follows it.
 		bool curr_x_at_top_ = false;

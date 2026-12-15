@@ -1297,17 +1297,23 @@ namespace Clipper2Lib
   {
     CLIPPER2_NO_FP_CONTRACT
     if (seg1.x == seg2.x && seg1.y == seg2.y) return seg1;
-    double dx = static_cast<double>(seg2.x - seg1.x);
-    double dy = static_cast<double>(seg2.y - seg1.y);
+    // integers are widened to 64 bits so that narrower types can't overflow when subtracted
+    using W = std::conditional_t<std::is_integral_v<T>, int64_t, T>;
+    double dx = static_cast<double>(W(seg2.x) - W(seg1.x));
+    double dy = static_cast<double>(W(seg2.y) - W(seg1.y));
     double q =
-      (static_cast<double>(offPt.x - seg1.x) * dx +
-        static_cast<double>(offPt.y - seg1.y) * dy) /
+      (static_cast<double>(W(offPt.x) - W(seg1.x)) * dx +
+        static_cast<double>(W(offPt.y) - W(seg1.y)) * dy) /
       (Sqr(dx) + Sqr(dy));
     if (q < 0) q = 0; else if (q > 1) q = 1;
     if constexpr (std::is_integral_v<T>)
-      return Point<T>(
-        seg1.x + static_cast<T>(RoundToInt64(q * dx)),
-        seg1.y + static_cast<T>(RoundToInt64(q * dy)));
+    {
+      // a segment more than 2^53 wide or tall can round past its ends, even out of the coordinate range
+      const int64_t x = W(seg1.x) + RoundToInt64(q * dx);
+      const int64_t y = W(seg1.y) + RoundToInt64(q * dy);
+      return Point<T>(static_cast<T>(std::clamp<int64_t>(x, (std::min)(seg1.x, seg2.x), (std::max)(seg1.x, seg2.x))),
+        static_cast<T>(std::clamp<int64_t>(y, (std::min)(seg1.y, seg2.y), (std::max)(seg1.y, seg2.y))));
+    }
     else
       return Point<T>(
         seg1.x + static_cast<T>(q * dx),

@@ -527,6 +527,107 @@ TEST(Clipper2Tests, TestUnionKeepsHoleBesideFarCrossing) // PolyClipping/Clipper
   }
 }
 
+// true when there is output and all of it lies within the coordinate range
+static bool HasOutputInRange(const Clipper2Lib::Paths64& paths)
+{
+  using namespace Clipper2Lib;
+  const Rect64 bounds = GetBounds(paths);
+  return !paths.empty() && bounds.left >= MIN_COORD && bounds.right <= MAX_COORD && bounds.top >= MIN_COORD &&
+    bounds.bottom <= MAX_COORD;
+}
+
+static Clipper2Lib::Paths64 UnionTree(const Clipper2Lib::Paths64& subject, Clipper2Lib::PolyTree64& tree)
+{
+  using namespace Clipper2Lib;
+  Clipper64 clipper;
+  clipper.AddSubject(subject);
+  EXPECT_TRUE(clipper.Execute(ClipType::Union, FillRule::NonZero, tree));
+  return PolyTreeToPaths64(tree);
+}
+
+// each path's vertices in order of x then y, and the paths in order, so rings compare whatever their start and turn
+static Clipper2Lib::Paths64 SortedVertexSets(Clipper2Lib::Paths64 paths)
+{
+  using namespace Clipper2Lib;
+  const auto less = [](const Point64& a, const Point64& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; };
+
+  for (Path64& path : paths)
+    std::sort(path.begin(), path.end(), less);
+
+  std::sort(paths.begin(), paths.end(), [&less](const Path64& a, const Path64& b)
+    { return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), less); });
+  return paths;
+}
+
+TEST(Clipper2Tests, TestSweepKeepsEdgeXWithinEdge)
+{
+  // x interpolated along an edge this long rounded past the edge's end, there MAX_COORD + 1. The triangles of each
+  // separate pair are a unit apart, yet that x put their parallel edges out of order and joined them
+  using namespace Clipper2Lib;
+  const int64_t m = MAX_COORD;
+  const auto pt = [](int64_t x, int64_t y) { return Point64(x, y); };
+
+  for (const int64_t shift : { int64_t(0), int64_t(-1) })
+  {
+    const Paths64 separate = TranslatePaths(Paths64{ { pt(0, 0), pt(m, 0), pt(0, m) },
+      { pt(1, m), pt(m, 1), pt(m, m) } }, shift, 0);
+    EXPECT_EQ(SortedVertexSets(Union(separate, FillRule::NonZero)), SortedVertexSets(separate)) << shift;
+    PolyTree64 tree;
+    const Paths64 tree_paths = UnionTree(separate, tree);
+    ASSERT_EQ(tree.Count(), 2) << shift;
+    EXPECT_EQ(tree[0]->Count() + tree[1]->Count(), 0) << shift;
+    EXPECT_EQ(SortedVertexSets(tree_paths), SortedVertexSets(separate)) << shift;
+  }
+
+  const Paths64 crossing = { { pt(0, 0), pt(m, -m), pt(0, -m) },
+    { pt(m, -m + 129), pt(m - 256, -m + 1), pt(m, -m + 1) } };
+  PolyTree64 tree;
+  EXPECT_TRUE(HasOutputInRange(Union(crossing, FillRule::NonZero)));
+  EXPECT_TRUE(HasOutputInRange(UnionTree(crossing, tree)));
+
+  // looking ahead from the open path's horizontal, x on the clip's left edge rounded past that edge's top and
+  // skipped where the path enters the clip
+  Clipper64 clipper;
+  clipper.AddOpenSubject({ { pt(0, m - 1), pt(1, m - 1), pt(m - 1, 4) } });
+  clipper.AddClip({ { pt(0, m), pt(m, m), pt(m, 3), pt(m - 3, 3) } });
+  Paths64 closed, open;
+  ASSERT_TRUE(clipper.Execute(ClipType::Intersection, FillRule::NonZero, closed, open));
+  const Paths64 inside = { { pt(1, m - 1), pt(m - 1, 4) } };
+  EXPECT_EQ(open, inside);
+}
+
+TEST(Clipper2Tests, TestUnionKeepsProjectedCrossingInRange)
+{
+  // the crossing computed outside the scanbeam moves onto the flatter edge, and rounding the projection along that
+  // edge's 2^61 width put it at MIN_COORD - 1
+  using namespace Clipper2Lib;
+  const int64_t m = MAX_COORD;
+  const auto pt = [](int64_t x, int64_t y) { return Point64(x, y); };
+  const Paths64 subject = { { pt(-m + 1, -m + 1000), pt(-m + 1, -m), pt(-m, -m) },
+    { pt(0, -m + 1000), pt(-m, -m + 16), pt(0, -m + 16) } };
+  PolyTree64 tree;
+  EXPECT_TRUE(HasOutputInRange(Union(subject, FillRule::NonZero)));
+  EXPECT_TRUE(HasOutputInRange(UnionTree(subject, tree)));
+}
+
+TEST(Clipper2Tests, TestUnionKeepsTrianglesApartAtFarLookahead)
+{
+  // the long edge passes through the end of the small triangle's horizontal. Extrapolated to y = -d, that edge's x
+  // lies 2^64 away, past int64, and the wrong x joined the triangles where they touch
+  using namespace Clipper2Lib;
+  const int64_t d = int64_t(1) << 32;
+  const auto pt = [](int64_t x, int64_t y) { return Point64(x, y); };
+
+  for (const int64_t shift : { int64_t(0), -(int64_t(1) << 40) })
+  {
+    const Paths64 triangles = TranslatePaths(Paths64{ { pt(0, 1), pt(2 * d, -1), pt(2 * d, 1) },
+      { pt(d, 0), pt(d - 2, 0), pt(d, -d) } }, shift, 0);
+
+    for (const FillRule fill_rule : { FillRule::NonZero, FillRule::EvenOdd })
+      EXPECT_EQ(SortedVertexSets(Union(triangles, fill_rule)), SortedVertexSets(triangles)) << shift;
+  }
+}
+
 TEST(Clipper2Tests, TestUnionKeepsThinLobe)
 {
   // the crossing rounds onto a vertex beside it, leaving one lobe a triangle about 140 long and 1.4 wide that two

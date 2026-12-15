@@ -128,6 +128,20 @@ namespace Clipper2Lib {
     // as it greatly improves the likelihood of edge adjacency in ProcessIntersectList().
   }
 
+  // TopX at a y more than 2^50 above the edge's bottom can round past the edge's top, even out of the coordinate range
+  inline int64_t TopXWithinEdge(const Active& ae, const int64_t currentY)
+  {
+    return std::clamp(TopX(ae, currentY), (std::min)(ae.bot.x, ae.top.x), (std::max)(ae.bot.x, ae.top.x));
+  }
+
+  // TopX along the edge's line beyond its ends, where x can leave the int64 range. Coordinates differ by less than
+  // 2^62, so a displacement saturated there still compares with any coordinate the same way
+  inline int64_t ExtrapolateX(const Active& ae, const int64_t currentY)
+  {
+    constexpr double limit = 0x1p62;
+    return ae.bot.x + RoundToInt64(std::clamp(ae.dx * static_cast<double>(currentY - ae.bot.y), -limit, limit));
+  }
+
 
   inline bool IsHorizontal(const Active& e)
   {
@@ -2774,6 +2788,7 @@ namespace Clipper2Lib {
     Active** top_tail = &top_edges_;
     int64_t max_x = std::numeric_limits<int64_t>::min();
     size_t i = 0;
+    const bool deep = top_y < deep_y_;
 
     while (e)
     {
@@ -2790,6 +2805,8 @@ namespace Clipper2Lib {
         *top_tail = e;
         top_tail = &e->next_at_top;
       }
+      else if (deep)
+        x = TopXWithinEdge(*e, top_y);
       else
         x = e->bot.x + RoundToInt64(e->dx * (top_y - e->bot.y));
 
@@ -2814,6 +2831,8 @@ namespace Clipper2Lib {
     Reset();
     int64_t y;
     if (ct == ClipType::NoClip || !PopScanline(y)) return true;
+
+    deep_y_ = y - (int64_t(1) << 50);
 
     while (succeeded_)
     {
@@ -3100,16 +3119,15 @@ namespace Clipper2Lib {
         //move onto the flatter edge, using only its part inside the scanbeam since
         //near parallel edges can meet far beyond it
         const Active& e = (abs_dx1 > abs_dx2) ? e1 : e2;
-        ip = GetClosestPointOnSegment(ip, Point64(TopX(e, bot_y_), bot_y_), Point64(TopX(e, top_y), top_y));
-        //the projection is rounded in double, which can overshoot with huge coordinates
-        ip.y = std::clamp(ip.y, top_y, bot_y_);
+        ip = GetClosestPointOnSegment(ip, Point64(TopXWithinEdge(e, bot_y_), bot_y_),
+          Point64(TopXWithinEdge(e, top_y), top_y));
       }
       else
       {
         if (ip.y < top_y) ip.y = top_y;
         else ip.y = bot_y_;
-        if (abs_dx1 < abs_dx2) ip.x = TopX(e1, ip.y);
-        else ip.x = TopX(e2, ip.y);
+        if (abs_dx1 < abs_dx2) ip.x = TopXWithinEdge(e1, ip.y);
+        else ip.x = TopXWithinEdge(e2, ip.y);
       }
     }
 
@@ -3380,23 +3398,27 @@ namespace Clipper2Lib {
           if (e->curr_x == horz.top.x && !IsHorizontal(*e))
           {
             pt = NextVertex(horz)->pt;
+            //beyond e's ends this extrapolates its line, but within e it must stay within e
+            const int64_t e_x =
+              (pt.y < e->top.y || pt.y > e->bot.y) ? ExtrapolateX(*e, pt.y) : TopXWithinEdge(*e, pt.y);
+
             if (is_left_to_right)
             {
               //with open paths we'll only break once past horz's end
               if (IsOpen(*e) && !IsSamePolyType(*e, horz) && !IsHotEdge(*e))
               {
-                if (TopX(*e, pt.y) > pt.x) break;
+                if (e_x > pt.x) break;
               }
               //otherwise we'll only break when horz's outslope is greater than e's
-              else if (TopX(*e, pt.y) >= pt.x) break;
+              else if (e_x >= pt.x) break;
             }
             else
             {
               if (IsOpen(*e) && !IsSamePolyType(*e, horz) && !IsHotEdge(*e))
               {
-                if (TopX(*e, pt.y) < pt.x) break;
+                if (e_x < pt.x) break;
               }
-              else if (TopX(*e, pt.y) <= pt.x) break;
+              else if (e_x <= pt.x) break;
             }
           }
         }
@@ -3503,6 +3525,8 @@ namespace Clipper2Lib {
     }
 
     Active* e = actives_;
+    const bool deep = y < deep_y_;
+
     while (e)
     {
       //nb: 'e' will never be horizontal here
@@ -3518,7 +3542,7 @@ namespace Clipper2Lib {
           DoIntermediateVertex(*e);
       }
       else // i.e. not the top of the edge
-        e->curr_x = TopX(*e, y);
+        e->curr_x = deep ? TopXWithinEdge(*e, y) : TopX(*e, y);
 
       e = e->next_in_ael;
     }
