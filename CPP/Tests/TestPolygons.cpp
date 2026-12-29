@@ -678,3 +678,53 @@ TEST(Clipper2Tests, TestSelfClipSkipsTiedCrossings) // PolyClipping/Clipper2#28
   EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Union(spike, spike, Clipper2Lib::FillRule::NonZero)), 7.5);
   EXPECT_EQ(Clipper2Lib::Area(Clipper2Lib::Intersect(spike, spike, Clipper2Lib::FillRule::NonZero)), 7.5);
 }
+
+TEST(Clipper2Tests, TestNearlyParallelBoundsKeepOrientation)
+{
+  // the slopes of the two edges leaving 536870913,536870915 differ by about 2^-57, so their dx values are equal
+  const Clipper2Lib::Paths64 subject = { Clipper2Lib::MakePath({ 0,0, 268435457,268435458, 536870913,536870915 }) };
+
+  const Clipper2Lib::Paths64 solution = Clipper2Lib::Union(subject, Clipper2Lib::FillRule::NonZero);
+
+  ASSERT_EQ(solution.size(), 1);
+  ASSERT_EQ(solution[0].size(), 3);
+  // the double Area of this triangle is 0, so check the orientation exactly
+  EXPECT_EQ(Clipper2Lib::CrossProductSign(solution[0][0], solution[0][1], solution[0][2]), 1);
+  EXPECT_EQ(Clipper2Lib::Union(subject, Clipper2Lib::FillRule::Positive).size(), 1);
+  EXPECT_TRUE(Clipper2Lib::Union(subject, Clipper2Lib::FillRule::Negative).empty());
+}
+
+TEST(Clipper2Tests, TestWideEqualDxBoundsDontCross)
+{
+  // both bounds leaving (2^60, 2^60 - 1) get dx 1, and this far above that vertex TopX is a few units out. In their
+  // exact order the bounds were out of order in x where one ends, so the sweep crossed them there
+  using namespace Clipper2Lib;
+  const int64_t n = int64_t(1) << 60;
+  const Path64 triangle = { Point64(3, 3), Point64(0, 0), Point64(n, n - 1) };
+  const Path64 square = MakePath({ -20,0, -10,0, -10,5, -20,5 });
+
+  for (const Paths64& subject : { Paths64{ triangle, square }, Paths64{ triangle } })
+    EXPECT_EQ(SortedVertexSets(Union(subject, FillRule::NonZero)), SortedVertexSets(subject));
+}
+
+TEST(Clipper2Tests, TestEqualDxBoundsNestHoleOfSplitRing)
+{
+  // the dart's bounds from -29131201,7073248 have equal dx, so the sweep misses where -303486633,-199824023 meets the
+  // other bound within rounding. The ring is split there after the sweep, and the hole's vertices all lie on it
+  using namespace Clipper2Lib;
+  const Paths64 subject = { MakePath({ -29131201,7073248, -376411335,-254818093, 0,-536870912,
+    -303486633,-199824023 }) };
+  const Paths64 clip = { MakePath({ -134217728,0, 0,-134217728, -285212672,0, 0,-218103808 }) };
+  Clipper64 clipper;
+  clipper.AddSubject(subject);
+  clipper.AddClip(clip);
+  PolyTree64 tree;
+  ASSERT_TRUE(clipper.Execute(ClipType::Union, FillRule::EvenOdd, tree));
+
+  ASSERT_EQ(tree.Count(), 2);
+  ASSERT_EQ(tree[0]->Count() + tree[1]->Count(), 1);
+  const PolyPath64* owner = tree[0]->Count() ? tree[0] : tree[1];
+  const Point64 in_hole(-100000000, -75000000);
+  EXPECT_EQ(PointInPolygon(in_hole, owner->Polygon()), PointInPolygonResult::IsInside);
+  EXPECT_EQ(PointInPolygon(in_hole, owner->Child(0)->Polygon()), PointInPolygonResult::IsInside);
+}

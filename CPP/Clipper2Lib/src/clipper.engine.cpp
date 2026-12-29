@@ -128,6 +128,18 @@ namespace Clipper2Lib {
     // as it greatly improves the likelihood of edge adjacency in ProcessIntersectList().
   }
 
+  // True when a local minimum's right bound belongs on its left. Bounds with equal dx share TopX until one ends. If
+  // both are narrower than 2^49, the other's TopX there is within 1/4 of exact before it rounds to nearest, so their
+  // exact order also holds in x there
+  inline bool BoundsSwapped(const Active& left, const Active& right)
+  {
+    if (left.dx != right.dx) return left.dx < right.dx;
+
+    constexpr int64_t wide = int64_t(1) << 49;
+    return std::abs(left.top.x - left.bot.x) < wide && std::abs(right.top.x - right.bot.x) < wide &&
+      CrossProductSign(left.top, left.bot, right.top) > 0;
+  }
+
   // TopX at a y more than 2^50 above the edge's bottom can round past the edge's top, even out of the coordinate range
   inline int64_t TopXWithinEdge(const Active& ae, const int64_t currentY)
   {
@@ -1556,7 +1568,7 @@ namespace Clipper2Lib {
         {
           if (IsHeadingLeftHorz(*right_bound)) SwapActives(left_bound, right_bound);
         }
-        else if (left_bound->dx < right_bound->dx)
+        else if (BoundsSwapped(*left_bound, *right_bound))
           SwapActives(left_bound, right_bound);
       }
       else if (!left_bound)
@@ -2210,7 +2222,6 @@ namespace Clipper2Lib {
 
     double area2 = AreaTriangle(ip, splitOp->pt, splitOp->next->pt);
     double absArea2 = std::fabs(area2);
-    outrec->is_sweep_ring = false;
 
     // de-link splitOp and splitOp.next from the path
     // while inserting the intersection point
