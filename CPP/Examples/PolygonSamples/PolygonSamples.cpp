@@ -10,8 +10,6 @@
 
 using namespace Clipper2Lib;
 
-const int display_width = 800, display_height = 600;
-
 void DoLoopThruPolygons(int start = 0, int end = 0);
 void System(const std::string &filename);
 

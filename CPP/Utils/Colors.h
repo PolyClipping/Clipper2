@@ -1,6 +1,7 @@
 #ifndef CLIPPER_COLORS_H
 #define CLIPPER_COLORS_H
 
+#include <cstdint>
 #include <cstdlib>
 
 struct Hsl {

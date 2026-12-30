@@ -62,7 +62,7 @@ TEST(Clipper2Tests, TestRandomPaths)
     c.AddClip(clip);
     c.Execute(ct, fr, solution, solution_open);
     const int64_t area_paths = static_cast<int64_t>(Area(solution));
-    const int64_t count_paths = solution.size() + solution_open.size();
+    [[maybe_unused]] const int64_t count_paths = solution.size() + solution_open.size();
     Clipper2Lib::PolyTree64 solution_polytree;
     Clipper2Lib::Paths64 solution_polytree_open;
     Clipper2Lib::Clipper64 clipper_polytree;
@@ -72,7 +72,7 @@ TEST(Clipper2Tests, TestRandomPaths)
     clipper_polytree.Execute(ct, fr, solution_polytree, solution_polytree_open);
     const auto solution_polytree_paths = PolyTreeToPaths64(solution_polytree);
     const int64_t area_polytree = static_cast<int64_t>(Area(solution_polytree_paths));
-    const int64_t count_polytree = solution_polytree_paths.size() + solution_polytree_open.size();
+    [[maybe_unused]] const int64_t count_polytree = solution_polytree_paths.size() + solution_polytree_open.size();
     EXPECT_EQ(area_paths, area_polytree);
     // polytree does an additional bounds check on each path
     // and discards paths with empty bounds, so count_polytree

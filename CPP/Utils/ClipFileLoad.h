@@ -27,7 +27,7 @@ bool LoadTestNum(std::ifstream& source, int test_num,
   Clipper2Lib::Paths64& subj, Clipper2Lib::Paths64& subj_open, Clipper2Lib::Paths64& clip,
   int64_t& area, int64_t& count, Clipper2Lib::ClipType& ct, Clipper2Lib::FillRule& fr);
 
-static bool LoadTest(std::ifstream& source,
+inline bool LoadTest(std::ifstream& source,
   Clipper2Lib::Paths64& subj, Clipper2Lib::Paths64& subj_open, Clipper2Lib::Paths64& clip,
   int64_t& area, int64_t& count, Clipper2Lib::ClipType& ct, Clipper2Lib::FillRule& fr)
 {

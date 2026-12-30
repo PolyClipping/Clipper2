@@ -95,8 +95,6 @@ TEST(Clipper2Tests, TestMultiplePolygons)
     ++test_number;
   }
   //EXPECT_GE(test_number, 188);
-  Clipper2Lib::PathsD subjd, clipd, solutiond;
-  Clipper2Lib::FillRule frd = Clipper2Lib::FillRule::NonZero;
 }
 
 TEST(Clipper2Tests, TestDifferenceClampsIntersectionToSegment)

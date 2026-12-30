@@ -12,13 +12,12 @@ TEST(Clipper2Tests, TestPolytreeHoles1)
   ClipType ct = ClipType::NoClip;
   FillRule fr = FillRule::EvenOdd;
   int64_t area = 0, count = 0;
-  bool success = false;
   ASSERT_TRUE(LoadTestNum(ifs, 1, subject, subject_open, clip, area, count, ct, fr));
   Clipper64 c;
   c.AddSubject(subject);
   c.AddOpenSubject(subject_open);
   c.AddClip(clip);
-  c.Execute(ct, fr, solution, solution_open);
+  EXPECT_TRUE(c.Execute(ct, fr, solution, solution_open));
   EXPECT_TRUE(CheckPolytreeFullyContainsChildren(solution));
 }
 

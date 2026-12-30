@@ -1,10 +1,13 @@
 #ifndef CLIPPER_TIMER_H
 #define CLIPPER_TIMER_H
 
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <chrono> 
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 
 /*

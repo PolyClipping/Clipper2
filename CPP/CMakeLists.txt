@@ -175,11 +175,6 @@ if(CLIPPER2_UTILS OR CLIPPER2_TESTS OR CLIPPER2_EXAMPLES)
   endif()
 
   set_target_properties(${CLIPPER2_UTILS} PROPERTIES FOLDER Libraries)
-  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    foreach(lib ${CLIPPER2_UTILS})
-      target_compile_options(${lib} PRIVATE -Wno-unused-variable -Wno-unused-function)
-    endforeach()
-  endif()
 
   # install utils/zutils module
   foreach(lib ${CLIPPER2_UTILS})
@@ -241,11 +236,6 @@ if(CLIPPER2_EXAMPLES)
   endif()
 
   set_target_properties(${ALL_EXAMPLES} PROPERTIES FOLDER Examples)
-  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    foreach(ex ${ALL_EXAMPLES})
-      target_compile_options(${ex} PRIVATE -Wno-unused-variable -Wno-unused-function)
-    endforeach()
-  endif()
 endif()
 
 if(CLIPPER2_TESTS)
@@ -322,12 +312,6 @@ if(CLIPPER2_TESTS)
       PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${PROJECT_DIR}"
       TEST_SUFFIX "_USINGZ"
     )
-  endif()
-
-  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    foreach(ts ${CLIPPER2_TESTS})
-      target_compile_options(${ts} PRIVATE -Wno-unused-variable -Wno-unused-function)
-    endforeach()
   endif()
 
   set_target_properties(${CLIPPER2_TESTS} PROPERTIES FOLDER Tests)

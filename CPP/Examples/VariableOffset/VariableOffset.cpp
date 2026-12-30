@@ -103,14 +103,14 @@ void test3() {
 
 void test4() {
 
-  int64_t const scale = 100;
+  static constexpr int64_t scale = 100;
   Paths64 solution;
   Paths64 subject = { Ellipse(ScaleRect<int64_t,int64_t>(Rect64(10, 10, 50, 50), scale)) };
 
   ClipperOffset co;
   co.AddPaths(subject, JoinType::Round, EndType::Round);
   co.Execute(
-    [scale](const Path64& path,
+    [](const Path64& path,
       const PathD& path_norms, size_t curr_idx, size_t prev_idx) {
         //double vertex_sin_a = CrossProduct(path_norms[curr_idx], path_norms[prev_idx]);
         //double vertex_cos_a = DotProduct(path_norms[curr_idx], path_norms[prev_idx]);

@@ -427,7 +427,6 @@ static OffsetQual GetOffsetQuality(const Path<T>& subject, const Path<T>& soluti
   if (!subject.size() || !solution.size()) return OffsetQual();
   double desiredDistSqr = delta * delta;
   double smallestSqr = desiredDistSqr, largestSqr = desiredDistSqr;
-  double deviationsSqr = 0;
   OffsetQual oq;
   const size_t subVertexCount = 4; // 1 .. 100 :)
   const double subVertexFrac = 1.0 / subVertexCount;

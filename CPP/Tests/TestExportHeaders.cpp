@@ -7,7 +7,8 @@ using namespace Clipper2Lib;
 
 static bool CreatePolyPath64FromCPolyPath(CPolyPath64& v, PolyPath64& owner)
 {
-  int64_t poly_len = *v++, child_count = *v++;
+  size_t poly_len    = static_cast<size_t>(*v++);
+  size_t child_count = static_cast<size_t>(*v++);
   if (!poly_len) return false;
   Path64 path;
   path.reserve(poly_len);
@@ -31,9 +32,12 @@ static bool BuildPolyTree64FromCPolyTree(CPolyTree64 tree, PolyTree64& result)
 {
   result.Clear();
   int64_t* v = tree;
-  int64_t array_len = *v++, child_count = *v++;
+  int64_t array_len = *v++;
+  size_t child_count = static_cast<size_t>(*v++);
   for (size_t i = 0; i < child_count; ++i)
     if (!CreatePolyPath64FromCPolyPath(v, result)) return false;
+
+  EXPECT_EQ(v - tree, array_len);
   return true;
 }
 
@@ -65,16 +69,17 @@ static bool BuildPolyTreeDFromCPolyTree(CPolyTreeD tree, PolyTreeD& result)
   result.Clear();
   double* v = tree;
   int64_t array_len   = static_cast<int64_t>(*v++);
-  int64_t child_count = static_cast<int64_t>(*v++);
+  size_t child_count  = static_cast<size_t>(*v++);
   for (size_t i = 0; i < child_count; ++i)
     if (!CreatePolyPathDFromCPolyPath(v, result)) return false;
+
+  EXPECT_EQ(v - tree, array_len);
   return true;
 }
 
 TEST(Clipper2Tests, ExportHeader64)
 {
-  uint8_t None = 0, Intersection = 1, Union = 2, Difference = 3, Xor = 4;
-  uint8_t EvenOdd = 0, NonZero = 1, Positive = 2, Negative = 3;
+  uint8_t Intersection = 1, EvenOdd = 0;
   Paths64 subj, clip, solution;
   //subj.push_back(MakeRandomPoly(600, 400, 25));
   //clip.push_back(MakeRandomPoly(600, 400, 25));
@@ -101,8 +106,7 @@ TEST(Clipper2Tests, ExportHeader64)
 
 TEST(Clipper2Tests, ExportHeaderD)
 {
-  uint8_t None = 0, Intersection = 1, Union = 2, Difference = 3, Xor = 4;
-  uint8_t EvenOdd = 0, NonZero = 1, Positive = 2, Negative = 3;
+  uint8_t Intersection = 1, EvenOdd = 0;
   PathsD subj, clip, solution;
   //subj.push_back(MakeRandomPolyD(600, 400, 25));
   //clip.push_back(MakeRandomPolyD(600, 400, 25));
@@ -129,13 +133,12 @@ TEST(Clipper2Tests, ExportHeaderD)
 
 TEST(Clipper2Tests, ExportHeaderTree64)
 {
-  uint8_t None = 0, Intersection = 1, Union = 2, Difference = 3, Xor = 4;
-  uint8_t EvenOdd = 0, NonZero = 1, Positive = 2, Negative = 3;
+  uint8_t Intersection = 1, EvenOdd = 0;
   Paths64 subj, clip, solution;
   for (int i = 1; i < 6; ++i)
     subj.push_back(MakePath({ -i * 20,-i * 20, i * 20,-i * 20, i * 20,i * 20, -i * 20,i * 20 }));
   clip.push_back(MakePath({ -90,-120,90,-120, 90,120, -90,120 }));
-  CPaths64 c_subj_open = nullptr, c_sol = nullptr, c_sol_open = nullptr;
+  CPaths64 c_subj_open = nullptr, c_sol_open = nullptr;
   // Note: while CreateCPaths64 isn't exported in clipper.export.h, it can still
   // be used here because we're statically compiling clipper.export.h.
   // More likely, clipper.export.h will be compiled into a DLL/so so it can be
@@ -166,13 +169,12 @@ TEST(Clipper2Tests, ExportHeaderTree64)
 
 TEST(Clipper2Tests, ExportHeaderTreeD)
 {
-  uint8_t None = 0, Intersection = 1, Union = 2, Difference = 3, Xor = 4;
-  uint8_t EvenOdd = 0, NonZero = 1, Positive = 2, Negative = 3;
+  uint8_t Intersection = 1, EvenOdd = 0;
   PathsD subj, clip, solution;
   for (int i = 1; i < 6; ++i)
     subj.push_back(MakePathD({ -i * 20,-i * 20, i * 20,-i * 20, i * 20,i * 20, -i * 20,i * 20 }));
   clip.push_back(MakePathD({ -90,-120,90,-120, 90,120, -90,120 }));
-  CPathsD c_subj_open = nullptr, c_sol = nullptr, c_sol_open = nullptr;
+  CPathsD c_subj_open = nullptr, c_sol_open = nullptr;
   // Note: while CreateCPathsD isn't exported in clipper.export.h, it can still
   // be used here because we're statically compiling clipper.export.h.
   // More likely, clipper.export.h will be compiled into a DLL/so so it can be

@@ -6,8 +6,6 @@
 
 using namespace Clipper2Lib;
 
-const int display_width = 800, display_height = 600;
-
 void DoMemoryLeakTest();
 Path64 MakeRandomPoly(int width, int height, unsigned vertCnt);
 void System(const std::string &filename);

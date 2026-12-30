@@ -18,10 +18,10 @@ class BMH_Search
 {
 private:
   uint8_t case_table[256];
-  unsigned needle_len_, needle_len_less1;
+  unsigned needle_len_ = 0, needle_len_less1 = 0;
   size_t haystack_len;
-  uint8_t shift[256];
-  uint8_t jump_;
+  uint8_t shift[256] = {};
+  uint8_t jump_ = 0;
   std::vector<uint8_t> needle_;
   std::vector<uint8_t> needle_ic_;
   char *haystack_ = nullptr;
@@ -52,6 +52,11 @@ private:
 
   void Init()
   {
+    //case blind table
+    for (int c = 0; c < 0x61; ++c) case_table[c] = c;
+    for (int c = 0x61; c < 0x7B; ++c) case_table[c] = c - 0x20;
+    for (int c = 0x7B; c < 256; ++c) case_table[c] = c;
+
     case_sensitive_ = false;
     current = nullptr; end = nullptr; last_found = nullptr;
   }
@@ -110,12 +115,6 @@ public:
   explicit BMH_Search(std::ifstream& stream,
     const std::string& needle = "")
   {
-    //case blind table
-    for (int c = 0; c < 0x61; ++c) case_table[c] = c;
-    for (int c = 0x61; c < 0x7B; ++c) case_table[c] = c - 0x20;
-    for (int c = 0x7B; c < 256; ++c) case_table[c] = c;
-
-
     Init();
     SetHayStack(stream);
     if (needle.size() > 0) SetNeedle(needle);
@@ -251,8 +250,6 @@ bool SaveTest(const std::string& filename, bool append,
   int64_t area, int64_t count, ClipType ct, FillRule fr)
 {
   string line;
-  bool found = false;
-  int last_cap_pos = 0, curr_cap_pos = 0;
   int64_t last_test_no = 0;
   if (append && FileExists(filename)) //get the number of the preceding test
   {

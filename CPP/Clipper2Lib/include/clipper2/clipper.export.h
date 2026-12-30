@@ -586,7 +586,6 @@ static int64_t* CreateCPolyTree64(const PolyTree64& tree)
 
 static double* CreateCPolyTreeD(const PolyTreeD& tree)
 {
-  double scale = std::log10(tree.Scale());
   size_t cnt, array_len;
   GetPolytreeCountAndCStorageSizeD(tree, cnt, array_len);
   if (!cnt) return nullptr;
@@ -724,7 +723,6 @@ EXPORT_TRY
   if (fillrule > static_cast<uint8_t>(FillRule::Negative)) return -3;
   //double scale = std::pow(10, precision);
 
-  int err = 0;
   PathsD sub, sub_open, clp, sol_open;
   sub       = ConvertCPathsToPathsT(subjects);
   sub_open  = ConvertCPathsToPathsT(subjects_open);

@@ -83,7 +83,6 @@ void DoSquares()
   shape.push_back(Point64(size, size));
   shape.push_back(Point64(0, size));
   Paths64 subjects, solution;
-  ClipType cliptype = ClipType::Union;
   FillRule fillrule = FillRule::NonZero;
 
   for (int i = 0; i < h / size; ++i)
@@ -142,7 +141,6 @@ void DoTriangles()
   tri2.push_back(Point64(size * 3, size * 2));
 
   Paths64 subjects, solution;
-  ClipType cliptype = ClipType::Union;
   FillRule fillrule = FillRule::NonZero;
 
   for (int i = 0; i < h / size / 2; ++i)
